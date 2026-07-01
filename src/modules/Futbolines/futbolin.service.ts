@@ -8,7 +8,7 @@ import { SpotDTO } from "futbol-in-core/types";
 import { Types } from "mongoose";
 import { UserService } from "../User/user.service";
 import { FutbolinDoc } from "./futbolin.model";
-import { ApiError } from "@/utils/ApiError";
+import { assertOwnerOrElevated } from "@/utils/authz";
 
 const getAll = async (): Promise<SpotDTO[]> => {
   const docs = await FutbolinRepository.findAll();
@@ -30,7 +30,17 @@ const getSpotsDeUsuario = async (idUsuario: string): Promise<SpotDTO[]> => {
   return spots.map(toDTO);
 };
 
-const borrarFutbolin = async (id: string): Promise<{ deletedCount: number }> => {
+const borrarFutbolin = async (
+  id: string,
+  userJwt: { id: string; role: string[] }
+): Promise<{ deletedCount: number }> => {
+  const doc = await FutbolinRepository.findById(id);
+  assertOwnerOrElevated(
+    doc.addedByUserId,
+    userJwt,
+    "No puedes eliminar futbolines de otro usuario"
+  );
+
   const deletedCount = await FutbolinRepository.deleteById(id);
   return { deletedCount };
 };
@@ -63,9 +73,18 @@ export const agregarFutbolin = async (
   return toDTO(created);
 };
 
-export const editarFutbolin = async (id: string, update: EditarFutbolinBody) => {
+export const editarFutbolin = async (
+  id: string,
+  update: EditarFutbolinBody,
+  userJwt: { id: string; role: string[] }
+) => {
   const doc = await FutbolinRepository.findById(id);
-  if (!doc) throw new ApiError(404, "No se encontró el futbolín");
+  assertOwnerOrElevated(
+    doc.addedByUserId,
+    userJwt,
+    "No puedes editar futbolines de otro usuario"
+  );
+
   const updated = await FutbolinRepository.update(id, update);
   return updated;
 };

@@ -1,47 +1,47 @@
 import { ApiError } from '@/utils/ApiError';
-import { verifyToken } from '@/utils/jwt';
+import { isElevatedRole } from '@/utils/authz';
+import { JwtPayload, verifyToken } from '@/utils/jwt';
 import { NextFunction, Request, Response } from 'express';
-import { UserRole } from 'futbol-in-core/enum';
+
+const extractToken = (req: Request): string => {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+  if (!token) throw new ApiError(401, 'No autorizado');
+  return token;
+};
+
+const verifyAuthToken = async (token: string): Promise<JwtPayload> => {
+  try {
+    const { payload } = await verifyToken(token);
+    return payload;
+  } catch {
+    throw new ApiError(401, 'Token inválido o expirado');
+  }
+};
 
 export const requireAuth = async (
   req: Request,
   _res: Response,
   next: NextFunction
 ) => {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-
-  if (!token) throw new ApiError(401, 'No autorizado');
-
-  try {
-    const { payload } = await verifyToken(token);
-    req.user = payload;
-    next();
-  } catch {
-    throw new ApiError(401, 'Token inválido o expirado');
-  }
+  const token = extractToken(req);
+  req.user = await verifyAuthToken(token);
+  next();
 };
 
-
+/** Requiere un usuario autenticado con rol ADMIN o GOD */
 export const requireAdmin = async (
   req: Request,
   _res: Response,
   next: NextFunction
 ) => {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+  const token = extractToken(req);
+  const payload = await verifyAuthToken(token);
 
-  if (!token) throw new ApiError(401, 'No autorizado');
-
-  try {
-    const { payload } = await verifyToken(token);
-    if (payload.role.includes(UserRole.ADMIN)) {
-      req.user = payload;
-      next();
-    } else {
-      throw new ApiError(401, 'No autorizado');
-    }
-  } catch {
-    throw new ApiError(401, 'Token inválido o expirado');
+  if (!isElevatedRole(payload.role)) {
+    throw new ApiError(403, 'Requiere permisos de administrador');
   }
+
+  req.user = payload;
+  next();
 };

@@ -35,17 +35,24 @@ export const FutbolinController = {
   },
   borrarFutbolin: async (req: ValidatedRequest<any, { id: string }>) => {
     const { id } = req.validatedParams;
-    const { deletedCount } = await FutbolinService.borrarFutbolin(id);
+    const { deletedCount } = await FutbolinService.borrarFutbolin(
+      id,
+      req.user!
+    );
     return ok(deletedCount, "Futbolín borrado");
   },
   editar: async (req: ValidatedRequest<any, EditarFutbolinBody>) => {
     const { id } = req.validatedParams;
     const { tipoFutbolin, distribucion, comentarios } = req.validated;
-    const updated = await FutbolinService.editarFutbolin(id, {
-      tipoFutbolin,
-      distribucion,
-      comentarios,
-    });
+    const updated = await FutbolinService.editarFutbolin(
+      id,
+      {
+        tipoFutbolin,
+        distribucion,
+        comentarios,
+      },
+      req.user!
+    );
     return ok(updated, "Futbolín editado");
   },
 };

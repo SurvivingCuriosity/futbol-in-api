@@ -1,5 +1,5 @@
 import { responseHandler } from "@/middleware";
-import { requireAuth } from "@/middleware/auth";
+import { requireAdmin, requireAuth } from "@/middleware/auth";
 import { validate } from "@/middleware/validate";
 import { validateParams } from "@/middleware/validateParam";
 import { Router } from "express";
@@ -13,10 +13,10 @@ import { IncidenciaController } from "./incidencia.controller";
 
 const router = Router();
 
-// Listar todas las incidencias abiertas (solo admin)
+// Listar todas las incidencias abiertas (solo admin o god)
 router.get(
   "/incidencias",
-  requireAuth,
+  requireAdmin,
   responseHandler(IncidenciaController.listarTodasAdmin)
 );
 
@@ -29,10 +29,10 @@ router.post(
   responseHandler(IncidenciaController.crear)
 );
 
-// Marcar resuelto / no resuelto (admin)
+// Marcar resuelto / no resuelto (admin o god)
 router.patch(
   "/futbolines/:spotId/incidencias/:id/resolver",
-  requireAuth,
+  requireAdmin,
   validateParams(spotIncidenciaParamsSchema),
   validate(resolverIncidenciaSchema),
   responseHandler((req) =>
@@ -40,7 +40,7 @@ router.patch(
   )
 );
 
-// Borrar incidencia (admin o creador)
+// Borrar incidencia (admin, god o creador)
 router.delete(
   "/futbolines/:spotId/incidencias/:id",
   requireAuth,

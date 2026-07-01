@@ -1,5 +1,5 @@
 import { ApiError } from "@/utils/ApiError";
-import { UserRole } from "futbol-in-core/enum";
+import { assertOwnerOrElevated } from "@/utils/authz";
 import { Incidencia } from "futbol-in-core/types";
 import {
   CrearIncidenciaBody,
@@ -41,13 +41,8 @@ const crear = async (
 const resolver = async (
   spotId: string,
   incidenciaId: string,
-  body: ResolverIncidenciaBody,
-  userJwt: { id: string; role: string[] }
+  body: ResolverIncidenciaBody
 ) => {
-  if (!userJwt.role?.includes(UserRole.ADMIN)) {
-    throw new ApiError(403, "Solo admin puede marcar como resuelto");
-  }
-
   const updated = await IncidenciaRepository.resolveById(
     spotId,
     incidenciaId,
@@ -74,23 +69,17 @@ const borrar = async (
   );
   if (!inc) throw new ApiError(404, "Incidencia no encontrada");
 
-  const isOwner = String(inc.userId) === userJwt.id;
-  const isAdmin = userJwt.role?.includes(UserRole.ADMIN);
-  if (!isOwner && !isAdmin)
-    throw new ApiError(403, "No autorizado para borrar esta incidencia");
+  assertOwnerOrElevated(
+    inc.userId,
+    userJwt,
+    "No autorizado para borrar esta incidencia"
+  );
 
   await IncidenciaRepository.pull(spotId, incidenciaId);
   return { id: incidenciaId };
 };
 
-const listarTodasAdmin = async (userJwt: {
-  id: string;
-  role: string[];
-}): Promise<AdminIncidenciaDTO[]> => {
-  if (!userJwt.role?.includes(UserRole.ADMIN)) {
-    throw new ApiError(403, "Solo admin puede ver todas las incidencias");
-  }
-
+const listarTodasAdmin = async (): Promise<AdminIncidenciaDTO[]> => {
   const rows = await FutbolinModel.aggregate([
     { $unwind: "$incidencias" },
     { $match: { "incidencias.resuelto": false } },

@@ -6,8 +6,8 @@ import { IncidenciaService } from "./incidencia.service";
 
 
 export const IncidenciaController = {
-  listarTodasAdmin: async (req: ValidatedRequest) => {
-    const list = await IncidenciaService.listarTodasAdmin(req.user!);
+  listarTodasAdmin: async () => {
+    const list = await IncidenciaService.listarTodasAdmin();
     return ok(list, "Todas las incidencias abiertas");
   },
 
@@ -28,8 +28,7 @@ export const IncidenciaController = {
     const result = await IncidenciaService.resolver(
       spotId,
       incidenciaId,
-      req.validated,
-      req.user!
+      req.validated
     );
     return ok(result, "Incidencia actualizada");
   },

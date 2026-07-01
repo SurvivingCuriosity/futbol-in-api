@@ -51,14 +51,11 @@ const findFromMarca = async (marca: string): Promise<FutbolinDoc[]> => {
 
 const update = async (id: string, update: EditarFutbolinBody) => {
   const { tipoFutbolin, distribucion, comentarios } = update;
-  const doc = await FutbolinModel.findById(id);
-  if (!doc) throw new ApiError(404, "No se encontró el futbolín");
-  const updated = await FutbolinModel.findByIdAndUpdate(id, {
-    tipoFutbolin,
-    distribucion,
-    comentarios,
-  });
-  return updated
+  return FutbolinModel.findByIdAndUpdate(
+    id,
+    { tipoFutbolin, distribucion, comentarios },
+    { new: true }
+  ).lean<FutbolinDoc>();
 };
 
 export type SpotCreationInput = AgregarFutbolin & {
