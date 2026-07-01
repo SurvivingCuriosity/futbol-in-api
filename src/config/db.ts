@@ -1,5 +1,10 @@
+import dns from "node:dns";
 import mongoose from "mongoose";
 import { MONGO } from "@/config";
+
+// En Windows, ICS/Mobile Hotspot puede registrar 127.0.0.1 como DNS del sistema,
+// lo que rompe el lookup SRV de "mongodb+srv://" (ECONNREFUSED). Forzamos DNS públicos.
+dns.setServers(["8.8.8.8", "1.1.1.1"]);
 
 /** Flag interno para evitar doble conexión en tests con watch o al hacer hot‑reload */
 let isConnected = false;
