@@ -153,7 +153,7 @@ export const googleSignIn = async ({ idToken }: GoogleSignInBody) => {
     email,
     provider: AuthProvider.GOOGLE,
     status: UserStatus.MUST_CREATE_USERNAME,
-    role: [UserRole.USER].map(String),
+    role: [UserRole.USER],
     imagen: "", // no importar picture
   });
 
