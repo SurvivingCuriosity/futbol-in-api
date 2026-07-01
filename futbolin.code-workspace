@@ -1,0 +1,13 @@
+{
+    "folders": [
+        {
+            "path": "../futbolin/futbol-in-web"
+        },
+        {
+            "path": "../futbolin/futbol-in-core"
+        },
+        {
+            "path": "."
+        }
+    ]
+}

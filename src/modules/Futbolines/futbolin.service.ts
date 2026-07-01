@@ -2,7 +2,7 @@ import {
   FutbolinRepository,
   SpotCreationInput,
 } from "@/modules/Futbolines/futbolin.repository.js";
-import { TipoFutbolin, TipoLugar, UserRole } from "futbol-in-core/enum";
+import { TipoFutbolin, TipoLugar } from "futbol-in-core/enum";
 import { AgregarFutbolin, EditarFutbolinBody } from "futbol-in-core/schemas";
 import { SpotDTO } from "futbol-in-core/types";
 import { Types } from "mongoose";
@@ -47,19 +47,9 @@ export const agregarFutbolin = async (
   // 3. Construir documento
 
   const addedByUserId = new Types.ObjectId(userDb.id);
-  const verificado = userJwt.role.includes(UserRole.VERIFICADO)
-    ? {
-        correcto: true,
-        idUser: new Types.ObjectId(userDb.id), // mismo tipo
-        fechaVerificacion: new Date(),
-      }
-    : null;
-
   const doc: SpotCreationInput = {
     ...futbolinACrear,
     addedByUserId,
-    verificado,
-    idOperador: null,
     coordinates: [futbolinACrear.coordinates[1], futbolinACrear.coordinates[0]],
   };
 
@@ -104,9 +94,6 @@ const toDTO = (lugar: FutbolinDoc): SpotDTO => ({
   })),
   createdAt: lugar.createdAt,
   updatedAt: lugar.updatedAt,
-  idOperador: null,
-  verificado: null,
-  votes: { up: [], down: [] },
   destacado: lugar.destacado,
 });
 

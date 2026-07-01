@@ -63,13 +63,7 @@ const update = async (id: string, update: EditarFutbolinBody) => {
 
 export type SpotCreationInput = AgregarFutbolin & {
   addedByUserId: Types.ObjectId;
-  idOperador: Types.ObjectId | null;
   coordinates: [number, number];
-  verificado: {
-    correcto: boolean;
-    idUser: Types.ObjectId;
-    fechaVerificacion: Date;
-  } | null;
 };
 
 const create = async (spot: SpotCreationInput) => {
