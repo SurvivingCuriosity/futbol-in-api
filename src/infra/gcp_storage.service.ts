@@ -1,21 +1,10 @@
 import { Storage, GetSignedUrlConfig } from "@google-cloud/storage";
 
-if (!process.env.GCP_CREDENTIALS) {
-  throw new Error("Falta la variable de entorno GCP_CREDENTIALS_BASE64");
-}
-
-// Decodificamos la variable de entorno BASE64
-const decoded = Buffer.from(process.env.GCP_CREDENTIALS, "base64").toString("utf8");
-const credentials = JSON.parse(decoded);
-
-// Creamos el cliente de Google Cloud Storage sin keyFilename
-const storage = new Storage({
-  projectId: credentials.project_id,
-  credentials: {
-    client_email: credentials.client_email,
-    private_key: credentials.private_key,
-  },
-});
+// Sin credenciales explícitas: el cliente usa Application Default Credentials.
+// - En Cloud Run: la identidad del servicio (futbolin-api-sa), sin claves que gestionar.
+// - En local: `gcloud auth application-default login --impersonate-service-account=futbolin-api-sa@futbolinapp.iam.gserviceaccount.com`
+// Las URLs firmadas se generan vía IAM signBlob, por eso la SA tiene serviceAccountTokenCreator sobre sí misma.
+const storage = new Storage({ projectId: "futbolinapp" });
 
 // Apuntamos al bucket
 export const bucket = storage.bucket("futbolin");
