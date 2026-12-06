@@ -23,7 +23,7 @@
     "dotenv": "^17.2.0",
     "express": "^5.1.0",
     "express-rate-limit": "^8.7.5",
-    "futbol-in-core": "^1.0.55",
+    "futbol-in-core": "^1.0.56",
     "google-auth-library": "^7.14.1",
     "helmet": "^8.1.0",
     "jose": "^6.0.12",

@@ -1,11 +1,11 @@
 import { UserModel } from "@/modules/User/user.model";
 import { UserStatus } from "futbol-in-core/enum";
 import { describe, expect, it } from "vitest";
-import { api, crearUsuarioVerificado, ultimoCodigo } from "./helpers";
+import { api, createVerifiedUser, lastCode } from "./helpers";
 
 describe("registro y verificación de email", () => {
   it("registra, verifica con el código enviado y deja al usuario activo", async () => {
-    const { user } = await crearUsuarioVerificado();
+    const { user } = await createVerifiedUser();
 
     expect(user.status).toBe(UserStatus.DONE);
     const enDb = await UserModel.findOne({ email: "fer@example.com" });
@@ -20,14 +20,14 @@ describe("registro y verificación de email", () => {
 
     const res = await api()
       .post("/auth/verify-email")
-      .send({ email: "a@example.com", code: "000000" === ultimoCodigo() ? "111111" : "000000" });
+      .send({ email: "a@example.com", code: "000000" === lastCode() ? "111111" : "000000" });
 
     expect(res.status).toBe(400);
     expect(res.body.success).toBe(false);
   });
 
   it("no permite registrar un email ya existente", async () => {
-    await crearUsuarioVerificado();
+    await createVerifiedUser();
 
     const res = await api()
       .post("/auth/register")

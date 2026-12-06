@@ -1,5 +1,4 @@
-import type { ZodTypeAny } from "zod";
-import type { JwtPayload } from "jsonwebtoken";
+import type { UserDoc } from "@/modules/User/user.model";
 
 declare global {
   namespace Express {
@@ -16,6 +15,8 @@ declare global {
         provider: string;
         imagen: string;
       };
+      /** Usuario leído de base de datos por `requireActiveUser` */
+      dbUser?: UserDoc;
     }
   }
 }

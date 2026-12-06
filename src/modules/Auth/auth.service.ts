@@ -1,6 +1,6 @@
 import { sendVerifyEmail } from "@/infra/mailservice";
 import { UserRepository } from "@/modules/User/user.repository";
-import { ApiError } from "@/utils/ApiError";
+import { ApiError, apiError } from "@/utils/ApiError";
 import { JwtPayload, signToken } from "@/utils/jwt";
 import * as bcrypt from "bcrypt";
 import { AuthProvider, UserRole, UserStatus } from "futbol-in-core/enum";
@@ -24,10 +24,17 @@ const BCRYPT_ROUNDS = 10;
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID!;
 const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
+const assertNotSuspended = (user: { suspendido?: boolean | null }) => {
+  if (user.suspendido) {
+    throw apiError(403, "Tu cuenta está suspendida", "CUENTA_SUSPENDIDA");
+  }
+};
+
 const login = async ({ email, password }: LoginBody) => {
   const user = await AuthRepository.findByEmail(normalizeEmail(email));
   const valid = user && (await bcrypt.compare(password, user.password ?? ""));
   if (!valid) throw new ApiError(401, "Credenciales inválidas");
+  assertNotSuspended(user);
 
   const payload: JwtPayload = {
     id: String(user._id),
@@ -140,6 +147,7 @@ export const googleSignIn = async ({ idToken }: GoogleSignInBody) => {
   if (existing) {
     if (existing.provider !== AuthProvider.GOOGLE)
       throw new ApiError(409, "Este email ya está registrado con credenciales");
+    assertNotSuspended(existing);
     // Login Google existente
     const p = buildJwt(existing);
     const token = await signToken(p);

@@ -1,11 +1,11 @@
 import { responseHandler } from "@/middleware";
-import { requireAuth } from "@/middleware/auth";
+import { requireActiveUser, requireAuth } from "@/middleware/auth";
 import { uploadSingleImage } from "@/middleware/upload";
 import { validate } from "@/middleware/validate";
 import { validateQuery } from "@/middleware/validateQuery";
 import { UserController } from "@/modules/User/user.controller";
 import { Router } from "express";
-import { CambiarEmailSchema, CambiarPasswordSchema, editarUserBodySchema, getFullUserQuerySchema, UserImageSchema } from "futbol-in-core/schemas";
+import { CambiarEmailSchema, CambiarPasswordSchema, editarUserBodySchema, getFullUserQuerySchema, preferenciasNotificacionesSchema, UserImageSchema } from "futbol-in-core/schemas";
 import z from "zod";
 
 const router = Router();
@@ -19,6 +19,20 @@ router.get(
   "/user/me",
   requireAuth,
   responseHandler(UserController.getMe)
+);
+
+router.patch(
+  "/user/notificaciones",
+  requireAuth,
+  validate(preferenciasNotificacionesSchema),
+  responseHandler(UserController.setNotificaciones)
+);
+
+router.post(
+  "/user/normas-partidas",
+  requireAuth,
+  requireActiveUser,
+  responseHandler(UserController.aceptarNormasPartidas)
 );
 
 router.get(

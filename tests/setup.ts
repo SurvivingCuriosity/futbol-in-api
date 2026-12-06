@@ -15,10 +15,11 @@ beforeAll(async () => {
   await mongoose.connect(mongo.getUri(), { autoIndex: false });
 
   // Igual que `npm run db:indexes -- --apply` en un entorno real
-  const { UserModel } = await import("@/modules/User/user.model");
-  const { FutbolinModel } = await import("@/modules/Futbolines/futbolin.model");
-  await UserModel.createIndexes();
-  await FutbolinModel.createIndexes();
+  // Importar la app registra todos los modelos.
+  await import("@/index");
+  for (const model of Object.values(mongoose.models)) {
+    await model.createIndexes();
+  }
 });
 
 afterEach(async () => {

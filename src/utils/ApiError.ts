@@ -10,3 +10,10 @@ export class ApiError extends Error {
     Error.captureStackTrace(this, this.constructor);
   }
 }
+
+/**
+ * Error con un código estable en `error.code`, para que los clientes puedan
+ * reaccionar sin depender del texto del mensaje (que es para mostrar al usuario).
+ */
+export const apiError = (statusCode: number, message: string, code: string) =>
+  new ApiError(statusCode, message, { code });

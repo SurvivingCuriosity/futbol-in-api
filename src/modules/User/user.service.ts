@@ -6,8 +6,9 @@ import { UserRepository } from "@/modules/User/user.repository";
 import { ApiError } from "@/utils/ApiError";
 import * as bcrypt from "bcrypt";
 import { EditarUserBody } from "futbol-in-core/schemas";
-import { SpotDTO, UserDTO } from "futbol-in-core/types";
-import { UserDoc } from "./user.model";
+import { MeDTO, SpotDTO, UserDTO } from "futbol-in-core/types";
+import { zonaToDTO } from "../Zona/zona.service";
+import { UserDoc, UserModel } from "./user.model";
 import { gen6Code, normalizeEmail } from "../Auth/auth.utils";
 import { sendVerifyEmail } from "@/infra/mailservice";
 import { v4 as uuidv4 } from "uuid";
@@ -28,7 +29,35 @@ const getMe = async (userId: string) => {
     }
   }
 
-  return { user: mapToDTO(user), imagen: imageUrl };
+  const me: MeDTO = {
+    user: mapToDTO(user),
+    imagen: imageUrl,
+    zona: zonaToDTO(user.zona),
+    // Los usuarios anteriores a esta función no tienen el campo: por defecto, activado
+    notificaciones: {
+      partidasZona: user.notificaciones?.partidasZona !== false,
+    },
+    partidasJugadas: user.partidasJugadas ?? 0,
+    suspendido: !!user.suspendido,
+    normasPartidasAceptadas: !!user.normasPartidasAceptadasAt,
+  };
+  return me;
+};
+
+const setNotificaciones = async (userId: string, partidasZona: boolean) => {
+  await UserModel.updateOne(
+    { _id: userId },
+    { $set: { "notificaciones.partidasZona": partidasZona } }
+  );
+  return { partidasZona };
+};
+
+/** El usuario acepta las normas de convivencia antes de crear o unirse a partidas */
+const aceptarNormasPartidas = async (userId: string) => {
+  await UserModel.updateOne(
+    { _id: userId, normasPartidasAceptadasAt: { $exists: false } },
+    { $set: { normasPartidasAceptadasAt: new Date() } }
+  );
 };
 
 const findById = async (userId: string) => {
@@ -279,11 +308,14 @@ export const mapToDTO = (user: UserDoc): UserDTO => {
     posicion: user.posicion,
     ciudad: user.ciudad,
     createdAt: user.createdAt,
+    partidasJugadas: user.partidasJugadas ?? 0,
   };
 };
 
 export const UserService = {
   getMe,
+  setNotificaciones,
+  aceptarNormasPartidas,
   getFullUser,
   getAllUsers,
   findById,

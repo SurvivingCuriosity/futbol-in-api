@@ -6,6 +6,7 @@ import {
   CambiarPasswordBody,
   EditarUserBody,
   GetFullUserQuery,
+  PreferenciasNotificacionesBody,
   UserImageRequestBody,
 } from "futbol-in-core/schemas";
 import { isValidObjectId } from "mongoose";
@@ -15,6 +16,21 @@ export const UserController = {
   getMe: async (req: ValidatedRequest<any, any>) => {
     const data = await UserService.getMe(req.user!.id);
     return ok(data, "Mi usuario");
+  },
+
+  setNotificaciones: async (
+    req: ValidatedRequest<any, PreferenciasNotificacionesBody>
+  ) => {
+    const data = await UserService.setNotificaciones(
+      req.user!.id,
+      req.validated!.partidasZona
+    );
+    return ok(data, "Preferencias de avisos guardadas");
+  },
+
+  aceptarNormasPartidas: async (req: ValidatedRequest) => {
+    await UserService.aceptarNormasPartidas(req.user!.id);
+    return ok(null, "Normas aceptadas");
   },
 
   getUserCount: async () => {

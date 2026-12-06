@@ -6,6 +6,9 @@ import mapRoutes from "./modules/Maps/maps.routes";
 import rankingRoutes from "./modules/Ranking/ranking.routes";
 import userRoutes from "./modules/User/user.routes";
 import incidenciasRoutes from "./modules/Incidencias/incidencia.routes";
+import zonaRoutes from "./modules/Zona/zona.routes";
+import dispositivosRoutes from "./modules/Dispositivos/dispositivo.routes";
+import partidasRoutes from "./modules/Partidas/partida.routes";
 
 const router = Router();
 
@@ -16,5 +19,8 @@ router.use("/", mapRoutes);
 router.use("/", rankingRoutes);
 router.use("/", userRoutes);
 router.use("/", incidenciasRoutes);
+router.use("/", zonaRoutes);
+router.use("/", dispositivosRoutes);
+router.use("/", partidasRoutes);
 
 export default router;
