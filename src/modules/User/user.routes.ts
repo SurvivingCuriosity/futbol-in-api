@@ -16,6 +16,12 @@ router.get(
 );
 
 router.get(
+  "/user/me",
+  requireAuth,
+  responseHandler(UserController.getMe)
+);
+
+router.get(
   "/user/full",
   validateQuery(getFullUserQuerySchema),
   responseHandler(UserController.getFullUserController)

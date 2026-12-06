@@ -38,6 +38,21 @@ const userSchema = new Schema(
     timestamps: true,
   }
 );
+
+/** Comparación sin distinguir mayúsculas (sí distingue acentos) para nombres de usuario */
+export const USERNAME_COLLATION = { locale: "es", strength: 2 } as const;
+
+userSchema.index({ email: 1 }, { unique: true });
+// Parcial: las cuentas de Google aún no tienen nombre hasta elegir username.
+userSchema.index(
+  { name: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { name: { $type: "string" } },
+    collation: USERNAME_COLLATION,
+  }
+);
+
 export type User = InferSchemaType<typeof userSchema>;
 export type UserDoc = HydratedDocument<User>;
 export const UserModel = model<UserDoc>("User", userSchema);

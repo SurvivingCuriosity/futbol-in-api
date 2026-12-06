@@ -18,8 +18,14 @@ export const SERVER = {
 };
 
 // DATABASE
+// En test nunca se cae a la base de datos de producción: los tests conectan
+// por su cuenta a una base en memoria (o a MONGODB_URI_TEST si se define).
+const mongoUri = TEST
+  ? process.env.MONGODB_URI_TEST
+  : DEVELOPMENT
+    ? process.env.MONGODB_URI
+    : process.env.MONGODB_URI_PROD;
+
 export const MONGO = {
-  URI:
-    (DEVELOPMENT ? process.env.MONGODB_URI : process.env.MONGODB_URI_PROD) ??
-    "ERROR",
+  URI: mongoUri ?? "",
 };

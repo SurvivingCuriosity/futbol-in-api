@@ -13,13 +13,17 @@ let isConnected = false;
 export const connectDB = async () => {
   if (isConnected) return mongoose;
 
+  if (!MONGO.URI) {
+    throw new Error("Falta la URI de MongoDB para este entorno");
+  }
+
   // Recomendación Mongoose ≥ 8
   mongoose.set("strictQuery", true);
 
   await mongoose.connect(MONGO.URI, {
     // Ajusta según tu carga; valores por defecto ya son seguros
     maxPoolSize: 10,
-    autoIndex: false, // genera índices desde CI, no en runtime
+    autoIndex: false, // los índices se crean con `npm run db:indexes`, no en runtime
   });
 
   isConnected = true;

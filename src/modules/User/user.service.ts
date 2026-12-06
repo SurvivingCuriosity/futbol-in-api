@@ -8,9 +8,28 @@ import * as bcrypt from "bcrypt";
 import { EditarUserBody } from "futbol-in-core/schemas";
 import { SpotDTO, UserDTO } from "futbol-in-core/types";
 import { UserDoc } from "./user.model";
-import { gen6Code } from "../Auth/auth.utils";
+import { gen6Code, normalizeEmail } from "../Auth/auth.utils";
 import { sendVerifyEmail } from "@/infra/mailservice";
 import { v4 as uuidv4 } from "uuid";
+
+const EMAIL_CODE_TTL_MINUTES = 10;
+
+/** Datos propios del usuario autenticado (incluye email, que no es público) */
+const getMe = async (userId: string) => {
+  const user = await UserRepository.findById(userId);
+  if (!user) throw new ApiError(404, "Usuario no encontrado");
+
+  let imageUrl: string | null = null;
+  if (user.imagen) {
+    try {
+      imageUrl = await getSignedReadUrl(user.imagen);
+    } catch (err) {
+      console.error("Error firmando URL GCS:", err);
+    }
+  }
+
+  return { user: mapToDTO(user), imagen: imageUrl };
+};
 
 const findById = async (userId: string) => {
   const user = await UserRepository.findById(userId); // 👈 await
@@ -86,7 +105,9 @@ const getAllUsers = async (): Promise<UserDTO[]> => {
 const editarPerfil = async (userId: string, input: EditarUserBody) => {
   // 🔹 Si quiere cambiar el `name`, comprobamos que no esté en uso
   if (input.name) {
-    const existente = await UserRepository.findByUsername(input.name.trim());
+    const existente = await UserRepository.findByUsernameInsensitive(
+      input.name.trim()
+    );
     if (existente && existente._id.toString() !== userId) {
       throw new ApiError(409, "Ese nombre de usuario ya está en uso");
     }
@@ -151,15 +172,24 @@ const cambiarEmail = async (
   if (!match) throw new ApiError(401, "La contraseña actual es incorrecta");
 
   // 🔍 Verificar que el nuevo email no esté en uso
-  const existente = await UserRepository.findByEmail(nuevoEmail);
+  const nuevoEmailN = normalizeEmail(nuevoEmail);
+  const existente = await UserRepository.findByEmail(nuevoEmailN);
   if (existente && existente._id.toString() !== userId)
     throw new ApiError(409, "Ese correo ya está en uso");
 
-  // 🧩 Generar código y enviar correo
+  // 🧩 Generar código y enviar correo. Se guarda hasheado y en los mismos
+  // campos que comprueba /auth/verify-email.
   const code = gen6Code();
-  await sendVerifyEmail(nuevoEmail, code);
+  const codeHash = await bcrypt.hash(code, 10);
+  const expires = new Date(Date.now() + EMAIL_CODE_TTL_MINUTES * 60 * 1000);
+  await sendVerifyEmail(nuevoEmailN, code);
 
-  const updated = await UserRepository.updateEmail(userId, nuevoEmail, code);
+  const updated = await UserRepository.updateEmail(
+    userId,
+    nuevoEmailN,
+    codeHash,
+    expires
+  );
   if (!updated) throw new ApiError(404, "Usuario no encontrado");
 
   return mapToDTO(updated);
@@ -253,6 +283,7 @@ export const mapToDTO = (user: UserDoc): UserDTO => {
 };
 
 export const UserService = {
+  getMe,
   getFullUser,
   getAllUsers,
   findById,

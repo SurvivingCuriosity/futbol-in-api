@@ -1,6 +1,12 @@
 import { EditarUserBody } from "futbol-in-core/schemas";
-import { UserDoc, UserModel } from "./user.model";
+import { USERNAME_COLLATION, UserDoc, UserModel } from "./user.model";
 import { UserStatus } from "futbol-in-core/enum";
+
+/** Igual que findByUsername pero sin distinguir mayúsculas: para comprobar disponibilidad */
+const findByUsernameInsensitive = (username: string) =>
+  UserModel.findOne({ name: username })
+    .collation(USERNAME_COLLATION)
+    .lean<UserDoc | null>();
 
 const findAll = () => UserModel.find().lean<UserDoc[]>();
 
@@ -54,15 +60,24 @@ const updateEditableById = async (id: string, input: EditarUserBody) => {
   ).lean<UserDoc | null>();
 };
 
-const updateEmail = async (id: string, nuevoEmail: string, code: string) => {
+/**
+ * Cambia el email y deja la verificación pendiente en los mismos campos que
+ * lee /auth/verify-email (código hasheado + caducidad).
+ */
+const updateEmail = async (
+  id: string,
+  nuevoEmail: string,
+  codeHash: string,
+  expires: Date
+) => {
   return UserModel.findByIdAndUpdate(
     id,
     {
       $set: {
         email: nuevoEmail,
         status: UserStatus.MUST_CONFIRM_EMAIL,
-        emailVerificationCode: code,
-        emailVerificationExpires: new Date(Date.now() + 15 * 60 * 1000),
+        verificationCode: codeHash,
+        verificationCodeExpires: expires,
       },
     },
     { new: true }
@@ -93,6 +108,7 @@ export const UserRepository = {
   updateEditableById,
   create,
   findByUsername,
+  findByUsernameInsensitive,
   updateEmail,
   updateImage,
   count,

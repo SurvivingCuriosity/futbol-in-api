@@ -12,6 +12,10 @@ import { isValidObjectId } from "mongoose";
 import { UserService } from "./user.service";
 
 export const UserController = {
+  getMe: async (req: ValidatedRequest<any, any>) => {
+    const data = await UserService.getMe(req.user!.id);
+    return ok(data, "Mi usuario");
+  },
 
   getUserCount: async () => {
     const count = await UserService.getUserCount();

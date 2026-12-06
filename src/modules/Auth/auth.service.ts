@@ -52,7 +52,8 @@ const register = async ({ email, username, password }: RegisterBody) => {
   if (existingByEmail)
     throw new ApiError(409, "Ya existe una cuenta con ese email");
 
-  const existingByUsername = await AuthRepository.findByUsername(usernameN);
+  const existingByUsername =
+    await UserRepository.findByUsernameInsensitive(usernameN);
   if (existingByUsername)
     throw new ApiError(409, "Nombre de usuario no disponible");
 
@@ -78,7 +79,6 @@ const register = async ({ email, username, password }: RegisterBody) => {
 };
 
 const verifyEmail = async ({ email, code }: VerifyEmailBody) => {
-  console.log("En service", email);
   const emailN = normalizeEmail(email);
   const user = await AuthRepository.findByEmailWithSensitive(emailN);
   if (!user) throw new ApiError(404, "Usuario no encontrado");
@@ -106,9 +106,7 @@ const verifyEmail = async ({ email, code }: VerifyEmailBody) => {
     provider: user.provider ?? AuthProvider.CREDENTIALS,
     imagen: user.imagen ?? "",
   };
-  console.log("Payload construido", payload);
   const token = await signToken(payload);
-  console.log("Token de", token);
   return { token, user: payload };
 };
 
@@ -178,7 +176,7 @@ export const setUsername = async ({
   if (me.status !== UserStatus.MUST_CREATE_USERNAME)
     throw new ApiError(400, "El usuario ya tiene username");
 
-  const conflict = await AuthRepository.findByUsername(usernameN);
+  const conflict = await UserRepository.findByUsernameInsensitive(usernameN);
   if (conflict) throw new ApiError(409, "Nombre de usuario no disponible");
 
   await AuthRepository.setUsernameAndDone(me._id, usernameN);
