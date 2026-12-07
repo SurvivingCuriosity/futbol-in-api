@@ -23,6 +23,8 @@ export default defineConfig({
       // a la que se ejecutan. Los que lo prueban sustituyen el reloj.
       PARTIDAS_QUIET_FROM_H: "0",
       PARTIDAS_QUIET_UNTIL_H: "0",
+      CRON_AUDIENCE: "https://api.test",
+      CRON_SERVICE_ACCOUNT: "scheduler@test.iam.gserviceaccount.com",
     },
   },
 });

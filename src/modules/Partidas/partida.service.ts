@@ -39,6 +39,8 @@ const MIN = 60 * 1000;
 const RADIO_TIERRA_KM = 6378.1;
 const FEED_LIMIT = 50;
 const HISTORIAL_LIMIT = 30;
+/** Antelación mínima con la que debe crearse una partida para que tenga recordatorio */
+const REMINDER_MIN_LEAD_MIN = 60;
 /** Margen para diferencias de reloj entre el móvil y el servidor */
 const TOLERANCIA_RELOJ_MS = 2 * MIN;
 
@@ -354,7 +356,16 @@ const crear = async (
     nota: body.nota || null,
     nivel: body.nivel ?? null,
     posicionBuscada: body.posicionBuscada ?? null,
-    notif: { fanoutEstado: FanoutEstado.PENDIENTE },
+    notif: {
+      fanoutEstado: FanoutEstado.PENDIENTE,
+      // Solo las programadas con margen suficiente llevan recordatorio:
+      // avisar "empieza en 30 min" de algo recién publicado es ruido.
+      recordatorioAt:
+        body.cuando.tipo === TipoInicioPartida.PROGRAMADA &&
+        tiempos.inicio.getTime() - now.getTime() >= REMINDER_MIN_LEAD_MIN * MIN
+          ? null
+          : now,
+    },
   });
 
   // Límite de partidas activas: se inserta y después se comprueba. Si dos
