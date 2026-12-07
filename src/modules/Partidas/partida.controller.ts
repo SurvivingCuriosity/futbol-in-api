@@ -14,6 +14,7 @@ import { PartidaService } from "./partida.service";
 const viewer = (req: ValidatedRequest) => ({
   id: req.user!.id,
   role: req.dbUser!.role,
+  name: req.dbUser!.name,
 });
 
 export const PartidaController = {

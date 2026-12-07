@@ -2,6 +2,7 @@ import { PARTIDAS } from "@/config/partidas";
 import { getAvatarUrl } from "@/infra/gcp_storage.service";
 import { FutbolinModel } from "@/modules/Futbolines/futbolin.model";
 import { BloqueoService } from "@/modules/Moderacion/bloqueo.service";
+import { PartidaNotifier } from "@/modules/Notificaciones/partida.notifier";
 import { UserDoc, UserModel } from "@/modules/User/user.model";
 import { ApiError, apiError } from "@/utils/ApiError";
 import { isElevatedRole } from "@/utils/authz";
@@ -375,6 +376,9 @@ const crear = async (
     );
   }
 
+  // Solo se avisa a la zona cuando la partida ya es definitiva
+  await PartidaNotifier.onCreated(creada._id);
+
   return toSingleDTO(creada.toObject<PartidaDoc>(), String(user._id), now);
 };
 
@@ -414,7 +418,10 @@ const apuntarse = async (
     { new: true }
   ).lean<PartidaDoc | null>();
 
-  if (actualizada) return toSingleDTO(actualizada, uid, now);
+  if (actualizada) {
+    await PartidaNotifier.onJoined(actualizada, user.name ?? "Alguien");
+    return toSingleDTO(actualizada, uid, now);
+  }
 
   // No se pudo: se relee una vez para explicar por qué.
   const p = await PartidaModel.findById(id).lean<PartidaDoc | null>();
@@ -456,7 +463,10 @@ const salir = async (
     { new: true }
   ).lean<PartidaDoc | null>();
 
-  if (actualizada) return toSingleDTO(actualizada, uid, now);
+  if (actualizada) {
+    await PartidaNotifier.onLeft(actualizada, user.name ?? "Alguien");
+    return toSingleDTO(actualizada, uid, now);
+  }
 
   const p = await PartidaModel.findById(id).lean<PartidaDoc | null>();
   if (!p) throw notFound();
@@ -502,7 +512,10 @@ const expulsar = async (
     { new: true }
   ).lean<PartidaDoc | null>();
 
-  if (actualizada) return toSingleDTO(actualizada, uid, now);
+  if (actualizada) {
+    await PartidaNotifier.onExpelled(actualizada, targetUserId, now);
+    return toSingleDTO(actualizada, uid, now);
+  }
 
   const p = await PartidaModel.findById(id).lean<PartidaDoc | null>();
   if (!p) throw notFound();
@@ -520,7 +533,7 @@ const expulsar = async (
 };
 
 const cancelar = async (
-  viewer: { id: string; role?: string[] },
+  viewer: { id: string; role?: string[]; name?: string | null },
   id: string,
   now = new Date()
 ): Promise<PartidaDTO> => {
@@ -540,7 +553,16 @@ const cancelar = async (
     { new: true }
   ).lean<PartidaDoc | null>();
 
-  if (actualizada) return toSingleDTO(actualizada, viewer.id, now);
+  if (actualizada) {
+    await PartidaNotifier.onCancelled(
+      actualizada,
+      viewer.id,
+      elevado && String(actualizada.creadorId) !== viewer.id
+        ? "Un administrador"
+        : viewer.name ?? "El organizador"
+    );
+    return toSingleDTO(actualizada, viewer.id, now);
+  }
 
   const p = await PartidaModel.findById(id).lean<PartidaDoc | null>();
   if (!p) throw notFound();

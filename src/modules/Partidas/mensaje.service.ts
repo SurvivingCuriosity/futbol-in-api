@@ -1,5 +1,6 @@
 import { PARTIDAS } from "@/config/partidas";
 import { BloqueoService } from "@/modules/Moderacion/bloqueo.service";
+import { PartidaNotifier } from "@/modules/Notificaciones/partida.notifier";
 import { UserDoc, UserModel } from "@/modules/User/user.model";
 import { apiError } from "@/utils/ApiError";
 import { isElevatedRole } from "@/utils/authz";
@@ -160,6 +161,14 @@ const enviar = async (
   await PartidaModel.updateOne(
     { _id: partida._id },
     { $inc: { numMensajes: 1 } }
+  );
+
+  await PartidaNotifier.onMessage(
+    partida,
+    uid,
+    user.name ?? "Alguien",
+    body.texto,
+    now
   );
 
   return { mensaje: (await toDTOs([created]))[0], partida, nuevo: true };

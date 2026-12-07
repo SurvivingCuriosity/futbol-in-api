@@ -91,6 +91,34 @@ export const createPlayer = async (
   return { ...jugador, id: jugador.user.id as string };
 };
 
+/** Registra un dispositivo para el usuario y devuelve su token de push */
+export const registerDevice = async (player: { token: string; username: string }) => {
+  const pushToken = `ExponentPushToken[${player.username}]`;
+  await api()
+    .put("/dispositivos")
+    .set(bearer(player.token))
+    .send({ token: pushToken, plataforma: "android" });
+  return pushToken;
+};
+
+type SentPush = {
+  to: string;
+  title: string;
+  body: string;
+  channelId: string;
+  priority: string;
+  data: { v: number; tipo: string; partidaId: string; url: string };
+};
+/** Todas las notificaciones "enviadas" desde el último reinicio de mocks */
+export const sentPushes = async (): Promise<SentPush[]> => {
+  const { PushSender } = await import("@/infra/push.service");
+  return vi.mocked(PushSender.send).mock.calls.flatMap((c) => c[0] as SentPush[]);
+};
+export const clearPushes = async () => {
+  const { PushSender } = await import("@/infra/push.service");
+  vi.mocked(PushSender.send).mockClear();
+};
+
 type PartidaInput = {
   cuando?: { tipo: string; inicio?: string };
   plazas?: number | null;
