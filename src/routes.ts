@@ -9,6 +9,7 @@ import incidenciasRoutes from "./modules/Incidencias/incidencia.routes";
 import zonaRoutes from "./modules/Zona/zona.routes";
 import dispositivosRoutes from "./modules/Dispositivos/dispositivo.routes";
 import partidasRoutes from "./modules/Partidas/partida.routes";
+import moderacionRoutes from "./modules/Moderacion/moderacion.routes";
 import internalRoutes from "./modules/_Internal/internal.routes";
 
 const router = Router();
@@ -23,6 +24,7 @@ router.use("/", incidenciasRoutes);
 router.use("/", zonaRoutes);
 router.use("/", dispositivosRoutes);
 router.use("/", partidasRoutes);
+router.use("/", moderacionRoutes);
 router.use("/", internalRoutes);
 
 export default router;

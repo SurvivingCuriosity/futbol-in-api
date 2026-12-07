@@ -8,6 +8,9 @@ import * as bcrypt from "bcrypt";
 import { EditarUserBody } from "futbol-in-core/schemas";
 import { MeDTO, SpotDTO, UserDTO } from "futbol-in-core/types";
 import { zonaToDTO } from "../Zona/zona.service";
+import { DispositivoService } from "../Dispositivos/dispositivo.service";
+import { BloqueoModel } from "../Moderacion/bloqueo.model";
+import { PartidaCleanup } from "../Partidas/partida.cleanup";
 import { UserDoc, UserModel } from "./user.model";
 import { gen6Code, normalizeEmail } from "../Auth/auth.utils";
 import { sendVerifyEmail } from "@/infra/mailservice";
@@ -289,6 +292,20 @@ const getUserCount = async () => {
 const eliminarUsuario = async (userId: string) => {
   const user = await UserRepository.findById(userId);
   if (!user) throw new ApiError(404, "Usuario no encontrado");
+
+  // Antes de borrar la cuenta se retira todo lo que dejaría colgado: sus
+  // partidas se cancelan (avisando a los apuntados), deja las ajenas, y se
+  // eliminan sus dispositivos y bloqueos. La zona de juego va en el propio usuario.
+  await PartidaCleanup.cancelActiveCreatedBy(
+    userId,
+    userId,
+    user.name ?? "El organizador"
+  );
+  await PartidaCleanup.removeFromJoined(userId);
+  await DispositivoService.deleteByUser(userId);
+  await BloqueoModel.deleteMany({
+    $or: [{ blockerId: user._id }, { blockedId: user._id }],
+  });
 
   await UserRepository.deleteById(userId);
 

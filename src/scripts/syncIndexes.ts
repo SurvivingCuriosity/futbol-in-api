@@ -12,6 +12,7 @@ import { DEVELOPMENT } from "@/config";
 import { DispositivoModel } from "@/modules/Dispositivos/dispositivo.model";
 import { FutbolinModel } from "@/modules/Futbolines/futbolin.model";
 import { BloqueoModel } from "@/modules/Moderacion/bloqueo.model";
+import { ReporteModel } from "@/modules/Moderacion/reporte.model";
 import {
   NotifCuotaModel,
   PushTicketModel,
@@ -33,6 +34,7 @@ const MODELS: mongoose.Model<any>[] = [
   PartidaModel,
   MensajeModel,
   BloqueoModel,
+  ReporteModel,
   NotifCuotaModel,
   PushTicketModel,
 ];

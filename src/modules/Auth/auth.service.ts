@@ -21,7 +21,10 @@ import {
 } from "./auth.utils";
 const CODE_TTL_MINUTES = 10;
 const BCRYPT_ROUNDS = 10;
-const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID!;
+// Sin este valor la librería de Google no comprueba para qué aplicación se
+// emitió el token y aceptaría los de cualquier otra: mejor no arrancar.
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
+if (!GOOGLE_CLIENT_ID) throw new Error("Falta GOOGLE_CLIENT_ID");
 const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
 const assertNotSuspended = (user: { suspendido?: boolean | null }) => {
@@ -134,11 +137,13 @@ const resendCode = async ({ email }: ResendCodeBody) => {
 };
 
 export const googleSignIn = async ({ idToken }: GoogleSignInBody) => {
-  const ticket = await googleClient.verifyIdToken({
-    idToken,
-    audience: GOOGLE_CLIENT_ID,
-  });
-  const payload = ticket.getPayload();
+  const payload = await googleClient
+    .verifyIdToken({ idToken, audience: GOOGLE_CLIENT_ID })
+    .then((ticket) => ticket.getPayload())
+    .catch(() => {
+      // Firma inválida, token caducado o emitido para otra aplicación
+      throw new ApiError(401, "No se pudo verificar la cuenta de Google");
+    });
   if (!payload?.email || !payload.email_verified)
     throw new ApiError(400, "Email de Google no verificado");
   const email = normalizeEmail(payload.email);
