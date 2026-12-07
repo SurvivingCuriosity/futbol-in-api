@@ -2,10 +2,13 @@ import { ok } from "@/utils/ApiResponse";
 import { ValidatedRequest } from "@/utils/types";
 import {
   CrearPartidaBody,
+  EnviarMensajeBody,
   ExpulsarParams,
   FeedPartidasQuery,
+  MensajesQuery,
   PartidaIdParams,
 } from "futbol-in-core/schemas";
+import { MensajeService } from "./mensaje.service";
 import { PartidaService } from "./partida.service";
 
 const viewer = (req: ValidatedRequest) => ({
@@ -50,5 +53,27 @@ export const PartidaController = {
   cancelar: async (req: ValidatedRequest<PartidaIdParams>) => {
     const data = await PartidaService.cancelar(viewer(req), req.validatedParams!.id);
     return ok(data, "Partida cancelada");
+  },
+
+  mensajes: async (
+    req: ValidatedRequest<PartidaIdParams, any, MensajesQuery>
+  ) => {
+    const data = await MensajeService.listar(
+      req.dbUser!,
+      req.validatedParams!.id,
+      req.validatedQuery!
+    );
+    return ok(data, "Mensajes");
+  },
+
+  enviarMensaje: async (
+    req: ValidatedRequest<PartidaIdParams, EnviarMensajeBody>
+  ) => {
+    const { mensaje } = await MensajeService.enviar(
+      req.dbUser!,
+      req.validatedParams!.id,
+      req.validated!
+    );
+    return ok(mensaje, "Mensaje enviado");
   },
 };

@@ -6,8 +6,10 @@ import { validateQuery } from "@/middleware/validateQuery";
 import { Router } from "express";
 import {
   crearPartidaSchema,
+  enviarMensajeSchema,
   expulsarParamsSchema,
   feedPartidasQuerySchema,
+  mensajesQuerySchema,
   partidaIdParamsSchema,
 } from "futbol-in-core/schemas";
 import { PartidaController } from "./partida.controller";
@@ -70,6 +72,24 @@ router.post(
   ...activo,
   validateParams(partidaIdParamsSchema),
   responseHandler(PartidaController.cancelar)
+);
+
+/* —— Chat de la partida (solo participantes) —— */
+
+router.get(
+  "/partidas/:id/mensajes",
+  ...activo,
+  validateParams(partidaIdParamsSchema),
+  validateQuery(mensajesQuerySchema),
+  responseHandler(PartidaController.mensajes)
+);
+
+router.post(
+  "/partidas/:id/mensajes",
+  ...activo,
+  validateParams(partidaIdParamsSchema),
+  validate(enviarMensajeSchema),
+  responseHandler(PartidaController.enviarMensaje)
 );
 
 export default router;

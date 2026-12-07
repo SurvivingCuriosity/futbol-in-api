@@ -12,6 +12,7 @@ import { DEVELOPMENT } from "@/config";
 import { DispositivoModel } from "@/modules/Dispositivos/dispositivo.model";
 import { FutbolinModel } from "@/modules/Futbolines/futbolin.model";
 import { BloqueoModel } from "@/modules/Moderacion/bloqueo.model";
+import { MensajeModel } from "@/modules/Partidas/mensaje.model";
 import { PartidaModel } from "@/modules/Partidas/partida.model";
 import { MunicipioGeoModel } from "@/modules/Zona/municipioGeo.model";
 import { USERNAME_COLLATION, UserModel } from "@/modules/User/user.model";
@@ -26,6 +27,7 @@ const MODELS: mongoose.Model<any>[] = [
   MunicipioGeoModel,
   DispositivoModel,
   PartidaModel,
+  MensajeModel,
   BloqueoModel,
 ];
 
