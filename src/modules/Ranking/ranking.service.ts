@@ -10,8 +10,30 @@ type AggRow = {
   user?: { nombre?: string; name?: string; imagen?: string; createdAt?: Date; ciudad?: string; posicion?: string }[];
 };
 
-export async function getRanking(limit: number = 20): Promise<UsuarioEnRanking[]> {
+export type RankingFiltros = { periodo?: "mes" };
+
+/** Filtro previo al recuento. Sin filtros devuelve null y el ranking es el global. */
+export function buildMatch({ periodo }: RankingFiltros): PipelineStage.Match | null {
+  const match: Record<string, unknown> = {};
+  if (periodo === "mes") {
+    // Mes natural en curso, contado en hora peninsular
+    match.$expr = {
+      $gte: [
+        "$createdAt",
+        { $dateTrunc: { date: "$$NOW", unit: "month", timezone: "Europe/Madrid" } },
+      ],
+    };
+  }
+  return Object.keys(match).length ? { $match: match } : null;
+}
+
+export async function getRanking(
+  limit: number = 20,
+  filtros: RankingFiltros = {}
+): Promise<UsuarioEnRanking[]> {
+  const match = buildMatch(filtros);
   const pipeline: PipelineStage[] = [
+    ...(match ? [match] : []),
     { $group: { _id: "$addedByUserId", spotsCreados: { $sum: 1 }, ciudades: { $addToSet: "$ciudad" } } },
     {
       $lookup: {
