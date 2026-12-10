@@ -85,7 +85,8 @@ export const getBaresFromPlaceIds = async (placeIds: string[]) => {
           place_id: id,
         });
         const r = data.result;
-        return mapToBar(r);
+        const ref = r.photos?.[0]?.photo_reference;
+        return mapToBar(r, ref ? await resolvePhotoUrl(ref) : "");
       } catch (err) {
         console.error(`❌ Error al obtener details de ${id}`, err);
         return null;
@@ -97,20 +98,28 @@ export const getBaresFromPlaceIds = async (placeIds: string[]) => {
   return bares.filter((b) => b !== null);
 };
 
-export const buildPhotoUrl = (photoReference: string, maxWidth = 400) => {
-  return `https://maps.googleapis.com/maps/api/place/photo?maxwidth=${maxWidth}&photo_reference=${photoReference}&key=${API_KEY}`;
+// La URL de Places Photo lleva la API key, así que nunca debe salir al cliente.
+// Google responde con un 302 a una URL de googleusercontent sin clave: devolvemos esa.
+const resolvePhotoUrl = async (photoReference: string, maxWidth = 400) => {
+  try {
+    const res = await fetch(
+      `${BASE}/place/photo?maxwidth=${maxWidth}&photo_reference=${photoReference}&key=${API_KEY}`,
+      { redirect: "manual" }
+    );
+    return res.headers.get("location") ?? "";
+  } catch {
+    return "";
+  }
 };
 
-export const mapToBar = (p: any): Bar => ({
+export const mapToBar = (p: any, fotoUrl: string): Bar => ({
   placeId: p.place_id,
   nombre: p.name,
   direccion: p.formatted_address,
   lat: p.geometry?.location.lat ?? null,
   lng: p.geometry?.location.lng ?? null,
   abiertoAhora: p.current_opening_hours?.open_now ?? null,
-  fotoUrl: p.photos?.[0]
-    ? buildPhotoUrl(p.photos[0].photo_reference as string)
-    : "",
+  fotoUrl,
   puntuacion: p.rating ?? null,
   numResenas: p.user_ratings_total ?? null,
   telefono: p.formatted_phone_number ?? null,
