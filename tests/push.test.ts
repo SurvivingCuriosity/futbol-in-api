@@ -2,7 +2,7 @@ import { PushSender } from "@/infra/push.service";
 import { DispositivoModel } from "@/modules/Dispositivos/dispositivo.model";
 import { BloqueoModel } from "@/modules/Moderacion/bloqueo.model";
 import { FanoutService } from "@/modules/Notificaciones/fanout.service";
-import { NotifCuotaModel, PushTicketModel } from "@/modules/Notificaciones/notificacion.models";
+import { NotifCuotaModel } from "@/modules/Notificaciones/notificacion.models";
 import { NotificacionService } from "@/modules/Notificaciones/notificacion.service";
 import { PartidaModel } from "@/modules/Partidas/partida.model";
 import { MadridTime } from "@/utils/madridTime";
@@ -38,6 +38,29 @@ const createReachablePlayer = async (
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("historia completa", () => {
+  it("ana crea partida, pablo recibe el aviso, se apunta y ana se entera", async () => {
+    const ana = await createReachablePlayer("ana");
+    const pablo = await createReachablePlayer("pablo");
+    const spot = await createSpot("Bar Manolo");
+
+    const { id } = (await publishPartida(ana.token, String(spot._id), { plazas: 1 })).body.data;
+    const aviso = (await sentPushes())[0];
+    expect(aviso).toMatchObject({ to: pablo.pushToken, plataforma: "android" });
+
+    // Pablo toca el aviso: la app abre la ruta que trae y se apunta
+    const detalle = await api().get(`/partidas/${aviso.data.partidaId}`).set(bearer(pablo.token));
+    expect(detalle.status).toBe(200);
+    await clearPushes();
+    const res = await post(pablo.token, `/partidas/${id}/apuntarse`);
+
+    expect(res.status).toBe(200);
+    expect(await sentPushes()).toEqual([
+      expect.objectContaining({ to: ana.pushToken, title: "pablo se ha apuntado" }),
+    ]);
+  });
 });
 
 describe("aviso de partida nueva en tu zona", () => {
@@ -351,7 +374,7 @@ describe("avisos de tus propias partidas", () => {
 
   it("si el envío de avisos falla, la acción del usuario se completa igualmente", async () => {
     const { pablo, id } = await setup();
-    vi.mocked(PushSender.send).mockRejectedValueOnce(new Error("Expo caído"));
+    vi.mocked(PushSender.send).mockRejectedValueOnce(new Error("envío caído"));
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await post(pablo.token, `/partidas/${id}/apuntarse`);
@@ -450,7 +473,7 @@ describe("avisos del chat", () => {
 });
 
 describe("dispositivos que ya no existen", () => {
-  it("si Expo rechaza un token al enviar, el dispositivo se da de baja", async () => {
+  it("si el servicio de envío rechaza un token al enviar, el dispositivo se da de baja", async () => {
     const ana = await createPlayer("ana");
     const pablo = await createReachablePlayer("pablo");
     const spot = await createSpot();
@@ -461,32 +484,5 @@ describe("dispositivos que ya no existen", () => {
     await publishPartida(ana.token, String(spot._id));
 
     expect(await DispositivoModel.countDocuments({ token: pablo.pushToken })).toBe(0);
-    expect(await PushTicketModel.countDocuments()).toBe(0);
-  });
-
-  it("los recibos de entrega dan de baja el dispositivo cuando la app se desinstaló", async () => {
-    const ana = await createPlayer("ana");
-    const pablo = await createReachablePlayer("pablo");
-    const lucia = await createReachablePlayer("lucia");
-    const spot = await createSpot();
-    await publishPartida(ana.token, String(spot._id));
-    const tickets = await PushTicketModel.find().lean();
-    expect(tickets).toHaveLength(2);
-    const dePablo = tickets.find((t) => t.token === pablo.pushToken)!;
-    const deLucia = tickets.find((t) => t.token === lucia.pushToken)!;
-    vi.mocked(PushSender.getReceipts).mockResolvedValueOnce({
-      [dePablo.ticketId]: { ok: false, deviceNotRegistered: true, error: "DeviceNotRegistered" },
-      [deLucia.ticketId]: { ok: true },
-    });
-
-    // Demasiado pronto: Expo aún no tiene el resultado
-    expect(await NotificacionService.procesarRecibos()).toEqual({ revisados: 0, bajas: 0 });
-
-    const resultado = await NotificacionService.procesarRecibos(new Date(Date.now() + 20 * MIN));
-
-    expect(resultado).toEqual({ revisados: 2, bajas: 1 });
-    expect(await DispositivoModel.countDocuments({ token: pablo.pushToken })).toBe(0);
-    expect(await DispositivoModel.countDocuments({ token: lucia.pushToken })).toBe(1);
-    expect(await PushTicketModel.countDocuments()).toBe(0);
   });
 });

@@ -129,7 +129,6 @@ const tick = async (now = new Date()) => {
     partidas: () => finalizarPartidas(now),
     recordatorios: () => enviarRecordatorios(now),
     avisosZona: () => enviarAvisosPendientes(now),
-    recibos: () => NotificacionService.procesarRecibos(now),
     dispositivos: () => limpiarDispositivos(now),
   };
 

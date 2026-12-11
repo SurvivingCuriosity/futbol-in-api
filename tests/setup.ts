@@ -7,14 +7,13 @@ vi.mock("@/infra/mailservice", () => ({
   sendVerifyEmail: vi.fn(async () => "test-message-id"),
 }));
 
-// Tampoco se envían notificaciones reales: Expo "acepta" todo lo que se le manda
+// Tampoco se envían notificaciones reales: el envío "acepta" todo lo que se le manda
 // y los tests leen qué se habría enviado.
 vi.mock("@/infra/push.service", () => ({
   PushSender: {
     send: vi.fn(async (messages: { to: string }[]) =>
-      messages.map((m, i) => ({ token: m.to, ok: true, ticketId: `ticket-${i}-${m.to}` }))
+      messages.map((m) => ({ token: m.to, ok: true }))
     ),
-    getReceipts: vi.fn(async () => ({})),
   },
 }));
 

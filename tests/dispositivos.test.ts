@@ -2,7 +2,7 @@ import { DispositivoModel } from "@/modules/Dispositivos/dispositivo.model";
 import { describe, expect, it } from "vitest";
 import { api, bearer, createVerifiedUser } from "./helpers";
 
-const TOKEN_PUSH = "ExponentPushToken[aaaaaaaaaaaaaaaaaaaaaa]";
+const TOKEN_PUSH = "token-de-prueba-aaaaaaaaaaaaaaaaaaaaaa";
 const registrar = (token: string, pushToken = TOKEN_PUSH) =>
   api()
     .put("/dispositivos")

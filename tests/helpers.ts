@@ -93,7 +93,7 @@ export const createPlayer = async (
 
 /** Registra un dispositivo para el usuario y devuelve su token de push */
 export const registerDevice = async (player: { token: string; username: string }) => {
-  const pushToken = `ExponentPushToken[${player.username}]`;
+  const pushToken = `token-de-prueba-${player.username}`;
   await api()
     .put("/dispositivos")
     .set(bearer(player.token))

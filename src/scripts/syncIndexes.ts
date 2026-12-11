@@ -13,10 +13,7 @@ import { DispositivoModel } from "@/modules/Dispositivos/dispositivo.model";
 import { FutbolinModel } from "@/modules/Futbolines/futbolin.model";
 import { BloqueoModel } from "@/modules/Moderacion/bloqueo.model";
 import { ReporteModel } from "@/modules/Moderacion/reporte.model";
-import {
-  NotifCuotaModel,
-  PushTicketModel,
-} from "@/modules/Notificaciones/notificacion.models";
+import { NotifCuotaModel } from "@/modules/Notificaciones/notificacion.models";
 import { MensajeModel } from "@/modules/Partidas/mensaje.model";
 import { PartidaModel } from "@/modules/Partidas/partida.model";
 import { MunicipioGeoModel } from "@/modules/Zona/municipioGeo.model";
@@ -36,7 +33,6 @@ const MODELS: mongoose.Model<any>[] = [
   BloqueoModel,
   ReporteModel,
   NotifCuotaModel,
-  PushTicketModel,
 ];
 
 type Duplicate = { _id: unknown; ids: unknown[]; count: number };

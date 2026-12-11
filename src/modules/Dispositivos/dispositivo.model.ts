@@ -5,7 +5,7 @@ import { HydratedDocument, InferSchemaType, model, Schema } from "mongoose";
 const DispositivoSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
-    /** Token de Expo Push. Identifica una instalación de la app. */
+    /** Token del dispositivo (FCM en Android, APNs en iOS). Identifica una instalación de la app. */
     token: { type: String, required: true },
     plataforma: {
       type: String,

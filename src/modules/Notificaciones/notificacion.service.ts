@@ -1,15 +1,12 @@
 import { PushMessage, PushSender } from "@/infra/push.service";
 import { DispositivoService } from "@/modules/Dispositivos/dispositivo.service";
-import { CanalAndroid, TipoNotificacion } from "futbol-in-core/enum";
+import {
+  CanalAndroid,
+  PlataformaDispositivo,
+  TipoNotificacion,
+} from "futbol-in-core/enum";
 import { buildPartidaUrl } from "futbol-in-core/helpers";
 import { Types } from "mongoose";
-import { PushTicketModel } from "./notificacion.models";
-
-const HOUR = 60 * 60 * 1000;
-const TICKET_TTL_MS = 48 * HOUR;
-/** Expo tarda unos minutos en tener el resultado de la entrega */
-const RECEIPT_DELAY_MS = 15 * 60 * 1000;
-const RECEIPT_BATCH = 1000;
 
 export interface Notificacion {
   tipo: TipoNotificacion;
@@ -28,8 +25,12 @@ const CHANNEL: Record<TipoNotificacion, CanalAndroid> = {
   [TipoNotificacion.CHAT_MENSAJE]: CanalAndroid.CHAT,
 };
 
-const buildMessage = (token: string, n: Notificacion): PushMessage => ({
-  to: token,
+const buildMessage = (
+  d: { token: string; plataforma: PlataformaDispositivo },
+  n: Notificacion
+): PushMessage => ({
+  to: d.token,
+  plataforma: d.plataforma,
   title: n.title,
   body: n.body,
   data: {
@@ -47,7 +48,7 @@ const buildMessage = (token: string, n: Notificacion): PushMessage => ({
 /**
  * Envía una notificación a todos los dispositivos de los usuarios indicados.
  * Devuelve cuántos dispositivos la aceptaron. Da de baja los dispositivos que
- * Expo indica que ya no existen.
+ * el servicio de envío indica que ya no existen.
  */
 const enviar = async (
   userIds: (string | Types.ObjectId)[],
@@ -57,7 +58,7 @@ const enviar = async (
   if (devices.length === 0) return 0;
 
   const results = await PushSender.send(
-    devices.map((d) => buildMessage(d.token, notificacion))
+    devices.map((d) => buildMessage(d, notificacion))
   );
 
   const dead = results
@@ -66,17 +67,6 @@ const enviar = async (
   await DispositivoService.deleteByTokens(dead);
 
   const accepted = results.filter((r) => r.ok);
-  if (accepted.length > 0) {
-    const expireAt = new Date(Date.now() + TICKET_TTL_MS);
-    await PushTicketModel.insertMany(
-      accepted.map((r) => ({
-        ticketId: r.ok ? r.ticketId : "",
-        token: r.token,
-        tipo: notificacion.tipo,
-        expireAt,
-      }))
-    );
-  }
 
   for (const r of results) {
     if (!r.ok && !r.deviceNotRegistered) {
@@ -102,34 +92,4 @@ const enviarSinFallar = async (
   }
 };
 
-/**
- * Consulta a Expo el resultado final de los envíos y da de baja los
- * dispositivos que ya no existen. Lo ejecuta la tarea programada.
- */
-const procesarRecibos = async (now = new Date()) => {
-  const tickets = await PushTicketModel.find({
-    createdAt: { $lte: new Date(now.getTime() - RECEIPT_DELAY_MS) },
-  })
-    .limit(RECEIPT_BATCH)
-    .lean();
-  if (tickets.length === 0) return { revisados: 0, bajas: 0 };
-
-  const receipts = await PushSender.getReceipts(tickets.map((t) => t.ticketId));
-
-  const dead: string[] = [];
-  const done: Types.ObjectId[] = [];
-  for (const ticket of tickets) {
-    const receipt = receipts[ticket.ticketId];
-    if (!receipt) continue; // aún no disponible: se reintenta hasta que caduque
-    done.push(ticket._id);
-    if (receipt.ok) continue;
-    if (receipt.deviceNotRegistered) dead.push(ticket.token);
-    else console.error(`[push] Entrega fallida (${ticket.tipo}): ${receipt.error}`);
-  }
-
-  await DispositivoService.deleteByTokens(dead);
-  await PushTicketModel.deleteMany({ _id: { $in: done } });
-  return { revisados: done.length, bajas: dead.length };
-};
-
-export const NotificacionService = { enviar, enviarSinFallar, procesarRecibos };
+export const NotificacionService = { enviar, enviarSinFallar };

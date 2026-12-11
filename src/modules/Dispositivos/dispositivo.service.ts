@@ -1,3 +1,4 @@
+import { PlataformaDispositivo } from "futbol-in-core/enum";
 import { RegistrarDispositivoBody } from "futbol-in-core/schemas";
 import { Types } from "mongoose";
 import { DispositivoModel } from "./dispositivo.model";
@@ -41,9 +42,13 @@ const findTokensByUsers = async (userIds: (string | Types.ObjectId)[]) => {
   if (userIds.length === 0) return [];
   const docs = await DispositivoModel.find(
     { userId: { $in: userIds } },
-    { token: 1, userId: 1 }
+    { token: 1, userId: 1, plataforma: 1 }
   ).lean();
-  return docs.map((d) => ({ token: d.token, userId: String(d.userId) }));
+  return docs.map((d) => ({
+    token: d.token,
+    userId: String(d.userId),
+    plataforma: d.plataforma as PlataformaDispositivo,
+  }));
 };
 
 export const DispositivoService = {
