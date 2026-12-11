@@ -1,5 +1,5 @@
 import { app } from "@/index";
-import { sendVerifyEmail } from "@/infra/mailservice";
+import { sendResetEmail, sendVerifyEmail } from "@/infra/mailservice";
 import request from "supertest";
 import { vi } from "vitest";
 
@@ -9,6 +9,13 @@ export const api = () => request(app);
 export const lastCode = (): string => {
   const calls = vi.mocked(sendVerifyEmail).mock.calls;
   if (calls.length === 0) throw new Error("No se ha enviado ningún código");
+  return calls[calls.length - 1][1];
+};
+
+/** Último código de recuperación de contraseña "enviado" por email */
+export const lastResetCode = (): string => {
+  const calls = vi.mocked(sendResetEmail).mock.calls;
+  if (calls.length === 0) throw new Error("No se ha enviado ningún código de recuperación");
   return calls[calls.length - 1][1];
 };
 

@@ -14,6 +14,8 @@ declare global {
         status: string;
         provider: string;
         imagen: string;
+        /** Momento de emisión del token, en segundos */
+        iat?: number;
       };
       /** Usuario leído de base de datos por `requireActiveUser` */
       dbUser?: UserDoc;

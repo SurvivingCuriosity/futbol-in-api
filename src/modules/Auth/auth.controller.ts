@@ -10,6 +10,8 @@ import {
   VerifyEmailBody,
 } from "futbol-in-core/schemas";
 
+import { ForgotPasswordBody, ResetPasswordBody } from "./auth.schemas";
+
 export const AuthController = {
   login: async (req: ValidatedRequest<any, LoginBody>) => {
     const { token, user } = await AuthService.login(req.validated!);
@@ -32,6 +34,16 @@ export const AuthController = {
   resendCode: async (req: ValidatedRequest<any, ResendCodeBody>) => {
     await AuthService.resendCode(req.validated!);
     return ok(null, "Nuevo código enviado");
+  },
+
+  forgotPassword: async (req: ValidatedRequest<any, ForgotPasswordBody>) => {
+    await AuthService.forgotPassword(req.validated!);
+    return ok(null, "Si hay una cuenta con ese correo, te hemos enviado un código");
+  },
+
+  resetPassword: async (req: ValidatedRequest<any, ResetPasswordBody>) => {
+    await AuthService.resetPassword(req.validated!);
+    return ok(null, "Contraseña cambiada. Ya puedes iniciar sesión");
   },
 
   googleSignIn: async (req: ValidatedRequest<any, GoogleSignInBody>) => {

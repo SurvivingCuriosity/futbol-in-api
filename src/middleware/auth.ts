@@ -27,7 +27,18 @@ export const requireAuth = async (
   next: NextFunction
 ) => {
   const token = extractToken(req);
-  req.user = await verifyAuthToken(token);
+  const payload = await verifyAuthToken(token);
+
+  // Tras recuperar la contraseña, las sesiones abiertas antes se cierran.
+  // Cuesta una lectura por clave primaria en cada petición con sesión.
+  const user = await UserModel.findById(payload.id)
+    .select('passwordChangedAt')
+    .lean<Pick<UserDoc, 'passwordChangedAt'> | null>();
+  if (user?.passwordChangedAt && (payload.iat ?? 0) * 1000 < user.passwordChangedAt.getTime()) {
+    throw new ApiError(401, 'Token inválido o expirado');
+  }
+
+  req.user = payload;
   next();
 };
 

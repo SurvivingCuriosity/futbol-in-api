@@ -10,6 +10,7 @@ import {
   verifyEmailSchema,
 } from "futbol-in-core/schemas";
 import { AuthController } from "./auth.controller";
+import { forgotPasswordSchema, resetPasswordSchema } from "./auth.schemas";
 import { requireAuth } from "@/middleware/auth";
 
 const router = Router();
@@ -38,6 +39,17 @@ router.post(
   responseHandler(AuthController.resendCode)
 );
 
+router.post(
+  "/auth/forgot-password",
+  validate(forgotPasswordSchema),
+  responseHandler(AuthController.forgotPassword)
+);
+
+router.post(
+  "/auth/reset-password",
+  validate(resetPasswordSchema),
+  responseHandler(AuthController.resetPassword)
+);
 
 router.post(
   "/auth/google",

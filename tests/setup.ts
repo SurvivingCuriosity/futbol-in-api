@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, vi } from "vitest";
 // Ningún test envía correos reales: el código se lee de las llamadas al mock.
 vi.mock("@/infra/mailservice", () => ({
   sendVerifyEmail: vi.fn(async () => "test-message-id"),
+  sendResetEmail: vi.fn(async () => "test-message-id"),
 }));
 
 // Tampoco se envían notificaciones reales: el envío "acepta" todo lo que se le manda

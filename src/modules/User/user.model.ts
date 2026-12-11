@@ -48,6 +48,12 @@ const userSchema = new Schema(
     },
     verificationCode: { type: String },
     verificationCodeExpires: { type: Date },
+    // Recuperación de contraseña: código de un solo uso, guardado cifrado
+    resetCode: { type: String },
+    resetCodeExpires: { type: Date },
+    resetCodeAttempts: { type: Number },
+    /** Las sesiones emitidas antes de este momento dejan de valer */
+    passwordChangedAt: { type: Date },
     nombre: { type: String, default: null },
     telefono: { type: String, default: null },
     posicion: { type: String, enum: Object.values(Posicion), default: null },

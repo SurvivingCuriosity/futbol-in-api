@@ -1,3 +1,4 @@
+import { randomInt } from "crypto";
 import { JwtPayload } from "@/utils/jwt";
 import { UserRole, UserStatus } from "futbol-in-core/enum";
 
@@ -8,7 +9,7 @@ export function normalizeUsername(username: string) {
   return username.trim().toLowerCase();
 }
 export function gen6Code(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  return randomInt(100000, 1000000).toString();
 }
 
 export function buildJwt (user:any, statusOverride?:UserStatus) {
