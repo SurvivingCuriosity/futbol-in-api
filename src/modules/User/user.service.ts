@@ -1,3 +1,4 @@
+import { falloAlmacenamiento } from "@/utils/almacenamiento";
 import { AuthProvider, UserRole, UserStatus } from "futbol-in-core/enum";
 import { FutbolinService } from "./../Futbolines/futbolin.service";
 
@@ -273,7 +274,7 @@ const cambiarImagen = async ({
     contentType: file.mimetype,
     resumable: false,
     public: false,
-  });
+  }).catch(falloAlmacenamiento);
 
   // 6️⃣ Actualizar en BD
   await UserRepository.updateImage(userId, objectPath);
