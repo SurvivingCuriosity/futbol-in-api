@@ -10,12 +10,19 @@
 import { connectDB, disconnectDB } from "@/config/db";
 import { DEVELOPMENT } from "@/config";
 import { DispositivoModel } from "@/modules/Dispositivos/dispositivo.model";
+import { EquipoModel } from "@/modules/Equipos/equipo.model";
 import { FutbolinModel } from "@/modules/Futbolines/futbolin.model";
 import { BloqueoModel } from "@/modules/Moderacion/bloqueo.model";
 import { ReporteModel } from "@/modules/Moderacion/reporte.model";
 import { NotifCuotaModel } from "@/modules/Notificaciones/notificacion.models";
 import { MensajeModel } from "@/modules/Partidas/mensaje.model";
 import { PartidaModel } from "@/modules/Partidas/partida.model";
+import {
+  ParejaTorneoModel,
+  PartidoTorneoModel,
+  TorneoEventoModel,
+  TorneoModel,
+} from "@/modules/Torneos/torneo.models";
 import { MunicipioGeoModel } from "@/modules/Zona/municipioGeo.model";
 import { USERNAME_COLLATION, UserModel } from "@/modules/User/user.model";
 import mongoose from "mongoose";
@@ -33,6 +40,11 @@ const MODELS: mongoose.Model<any>[] = [
   BloqueoModel,
   ReporteModel,
   NotifCuotaModel,
+  EquipoModel,
+  TorneoModel,
+  ParejaTorneoModel,
+  PartidoTorneoModel,
+  TorneoEventoModel,
 ];
 
 type Duplicate = { _id: unknown; ids: unknown[]; count: number };

@@ -73,6 +73,13 @@ const userSchema = new Schema(
       por: { type: Schema.Types.ObjectId, ref: "User" },
       at: { type: Date },
     },
+    /** Permisos de torneos; los concede a mano la administración */
+    torneos: {
+      /** Puede crear torneos durante la beta cerrada */
+      crear: { type: Boolean, default: false },
+      /** Puede crear torneos grandes (sin límites de parejas ni mesas) */
+      grandes: { type: Boolean, default: false },
+    },
     partidasJugadas: { type: Number, default: 0 },
     normasPartidasAceptadasAt: { type: Date },
   },

@@ -1,0 +1,98 @@
+import { EquipoDoc } from "@/modules/Equipos/equipo.model";
+import { ParejaDoc, ParejaTorneoModel, PartidoDoc, PartidoTorneoModel, TorneoDoc } from "@/modules/Torneos/torneo.models";
+import { TipoNotificacion } from "futbol-in-core/enum";
+import { Types } from "mongoose";
+import { NotificacionService } from "./notificacion.service";
+
+/**
+ * Avisos al móvil de torneos y equipos. Ninguna de estas funciones lanza: si
+ * un aviso falla, la acción (llamar a la mesa, enviar el resultado…) ya está hecha.
+ */
+const cuentas = (p: ParejaDoc) => p.jugadores.flatMap((j) => (j.userId ? [j.userId as Types.ObjectId] : []));
+
+/** Las dos parejas de un partido: `[la de parejaId, la otra]` */
+const parejasDe = async (partido: PartidoDoc, parejaId: unknown) => {
+  const parejas = await ParejaTorneoModel.find({ _id: { $in: [partido.parejaA, partido.parejaB] } });
+  const esa = parejas.find((p) => String(p._id) === String(parejaId));
+  const otra = parejas.find((p) => String(p._id) !== String(parejaId));
+  return esa && otra ? ([esa, otra] as const) : null;
+};
+
+const destino = (torneo: TorneoDoc, partido: { _id: unknown }) => ({
+  torneoId: String(torneo._id),
+  partidoId: String(partido._id),
+});
+
+/** "Te toca": a los jugadores con cuenta de cada partido que acaba de recibir mesa */
+const teToca = async (torneo: TorneoDoc, partidoIds: string[]) => {
+  const partidos = await PartidoTorneoModel.find({ _id: { $in: partidoIds } });
+  for (const partido of partidos) {
+    const parejas = await parejasDe(partido, partido.parejaA);
+    if (!parejas) continue;
+    for (const [mia, rival] of [parejas, [parejas[1], parejas[0]] as const]) {
+      await NotificacionService.enviarSinFallar(cuentas(mia), {
+        tipo: TipoNotificacion.TORNEO_TE_TOCA,
+        title: `Te toca jugar · Mesa ${partido.mesa}`,
+        body: `Contra ${rival.nombre} · ${torneo.nombre}`,
+        ...destino(torneo, partido),
+      });
+    }
+  }
+};
+
+/** "Confirma el resultado": a la pareja rival de la que lo envió */
+const confirmar = async (torneo: TorneoDoc, partido: PartidoDoc, envia: ParejaDoc) => {
+  const parejas = await parejasDe(partido, envia._id);
+  if (!parejas) return;
+  const rival = parejas[1];
+  // Los goles de quien recibe el aviso van primero
+  const rivalEsA = String(partido.parejaA) === String(rival._id);
+  const marcador = partido.juegos.map((j) => (rivalEsA ? `${j.a}-${j.b}` : `${j.b}-${j.a}`)).join(", ");
+  await NotificacionService.enviarSinFallar(cuentas(rival), {
+    tipo: TipoNotificacion.TORNEO_CONFIRMAR,
+    title: "Confirma el resultado",
+    body: `${envia.nombre} dice que habéis quedado ${marcador}`,
+    ...destino(torneo, partido),
+  });
+};
+
+/** "Resultado rechazado": a la pareja que lo había enviado */
+const rechazado = async (torneo: TorneoDoc, partido: PartidoDoc, rechaza: ParejaDoc) => {
+  const parejas = await parejasDe(partido, rechaza._id);
+  if (!parejas) return;
+  await NotificacionService.enviarSinFallar(cuentas(parejas[1]), {
+    tipo: TipoNotificacion.TORNEO_RESULTADO_RECHAZADO,
+    title: "Resultado rechazado",
+    body: `${rechaza.nombre} no está de acuerdo. Lo resuelve quien organiza.`,
+    ...destino(torneo, partido),
+  });
+};
+
+/** A quien acaban de invitar a un equipo */
+const equipoInvitacion = (equipo: EquipoDoc, creador: string) => {
+  const invitado = equipo.jugadores[1]?.userId;
+  if (!invitado) return Promise.resolve(0);
+  return NotificacionService.enviarSinFallar([invitado as Types.ObjectId], {
+    tipo: TipoNotificacion.EQUIPO_INVITACION,
+    title: `${creador} te invita a su equipo`,
+    body: `${equipo.nombre} · Entra para aceptar o rechazar`,
+    equipoId: String(equipo._id),
+  });
+};
+
+/** Un fallo al leer lo necesario para avisar tampoco debe tumbar la acción */
+const sinFallar = <A extends unknown[]>(nombre: string, fn: (...a: A) => Promise<unknown>) =>
+  async (...a: A) => {
+    try {
+      await fn(...a);
+    } catch (err) {
+      console.error(`[notifier] ${nombre}:`, err);
+    }
+  };
+
+export const TorneoNotifier = {
+  teToca: sinFallar("te toca", teToca),
+  confirmar: sinFallar("confirmar resultado", confirmar),
+  rechazado: sinFallar("resultado rechazado", rechazado),
+  equipoInvitacion: sinFallar("invitación a equipo", equipoInvitacion),
+};

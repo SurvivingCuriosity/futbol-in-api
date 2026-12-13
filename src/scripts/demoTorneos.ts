@@ -1,0 +1,136 @@
+/**
+ * API de demostración para ver torneos sin tocar ninguna base de datos real:
+ * arranca en memoria, crea dos torneos de ejemplo a medio jugar e imprime sus
+ * direcciones. Al cerrar el proceso, todo desaparece.
+ *
+ *   JWT_SECRET=demo MAPS_API_KEY=x GOOGLE_CLIENT_ID=x npx tsx src/scripts/demoTorneos.ts   (puerto 4010)
+ */
+import { app } from "@/index";
+import { TorneoService } from "@/modules/Torneos/torneo.service";
+import { UserDoc, UserModel } from "@/modules/User/user.model";
+import { FutbolinModel } from "@/modules/Futbolines/futbolin.model";
+import { AuthProvider, DistribucionFutbolin, TipoFutbolin, TipoLugar, UserStatus } from "futbol-in-core/enum";
+import { MongoMemoryServer } from "mongodb-memory-server";
+import mongoose from "mongoose";
+import { writeFileSync } from "node:fs";
+import { signToken } from "@/utils/jwt";
+
+const PUERTO = Number(process.env.DEMO_PORT ?? 4010);
+const NOMBRES = [
+  "Los Zurdos", "Muñeca Rota", "Bar Manolo", "Doble Pared", "La Media Luna", "Tiki Taka",
+  "Los del Fondo", "Ana y Pablo", "Pared Sur", "Los Molinillos", "Barra Fija", "Gol de Media",
+  "Las Rulas", "Portería a Cero", "Los Suplentes", "Remate Seco",
+];
+const COLORES = ["#E5484D", "#F76B15", "#FFC53D", "#30A46C", "#12A594", "#3E63DD", "#8E4EC6", "#E93D82"];
+
+type Torneo = Awaited<ReturnType<typeof TorneoService.crear>>;
+
+const crear = async (orga: UserDoc, nombre: string, parejas: number, categoria: object, numGrupos?: number) => {
+  const { id } = await TorneoService.crear(orga, {
+    tipo: "bar",
+    nombre,
+    fecha: new Date(),
+    visibilidad: "publico",
+    inscripcion: { modo: "manual" },
+    numMesas: 2,
+    categoria: { nombre: "General", tercerPuesto: true, ...categoria },
+  } as never);
+  for (let i = 0; i < parejas; i++) {
+    const p = await TorneoService.altaManual(orga, id, {
+      nombre: NOMBRES[i],
+      jugadores: [`${NOMBRES[i].split(" ").pop()} 1`, `${NOMBRES[i].split(" ").pop()} 2`],
+    });
+    await TorneoService.editarPareja(orga, id, p.id, { cabezaDeSerie: i + 1 });
+  }
+  // El color viene del equipo; las parejas añadidas a mano no tienen, se pinta aquí para la demo
+  const docs = await mongoose.model("ParejaTorneo").find({ torneoId: id }).sort({ createdAt: 1 });
+  await Promise.all(docs.map((d, i) => d.updateOne({ color: COLORES[i % COLORES.length] })));
+  return (await TorneoService.sortear(orga, id, { numGrupos })) as Torneo;
+};
+
+/** Juega los primeros `n` partidos que estén llamados a una mesa */
+const jugar = async (orga: UserDoc, torneo: Torneo, n: number, juegos: { a: number; b: number }[]) => {
+  let t = torneo;
+  for (let i = 0; i < n; i++) {
+    const p = t.partidos.find((x) => x.estado === "llamado");
+    if (!p) break;
+    t = await TorneoService.enviarResultado(orga, t.id, p.id, juegos);
+  }
+  return t;
+};
+
+(async () => {
+  const mongo = await MongoMemoryServer.create();
+  await mongoose.connect(mongo.getUri());
+
+  const orga = (await UserModel.create({
+    email: "demo@example.com",
+    name: "demo",
+    provider: Object.values(AuthProvider)[0],
+    status: UserStatus.DONE,
+    torneos: { crear: true },
+  })) as unknown as UserDoc;
+
+  // Unos bares en el mapa, para poder vincular un torneo a uno
+  const bares = [
+    ["Bar Pepe", "Rúa Nova 12", "Lugo, Lugo", -7.556, 43.012],
+    ["Cafetería La Esquina", "Calle Mayor 1", "Salamanca, Salamanca", -5.664, 40.965],
+    ["Bar Manolo", "Avenida de Portugal 40", "Salamanca, Salamanca", -5.668, 40.958],
+    ["Café Peñón", "Rúa do Príncipe 8", "Vigo, Pontevedra", -8.722, 42.237],
+  ] as const;
+  await FutbolinModel.create(
+    bares.map(([nombre, direccion, ciudad, lng, lat], i) => ({
+      nombre, direccion, ciudad,
+      googlePlaceId: `demo-${i}`,
+      location: { type: "Point", coordinates: [lng, lat] },
+      tipoLugar: Object.values(TipoLugar)[0],
+      tipoFutbolin: Object.values(TipoFutbolin)[0],
+      distribucion: Object.values(DistribucionFutbolin)[0],
+      addedByUserId: orga._id,
+    }))
+  );
+
+  const directo = await jugar(
+    orga,
+    await crear(orga, "Torneo del Bar Pepe", 8, {
+      formato: "eliminatoria",
+      formatoCuadro: { golesPorJuego: 7, mejorDe: 1 },
+    }),
+    2,
+    [{ a: 7, b: 4 }]
+  );
+  const grupos = await jugar(
+    orga,
+    await crear(orga, "Liguilla de los jueves", 16, {
+      formato: "grupos_eliminatoria",
+      pasan: 2,
+      formatoGrupos: { golesPorJuego: 7, mejorDe: 1 },
+      formatoCuadro: { golesPorJuego: 7, mejorDe: 3 },
+    }, 4),
+    9,
+    [{ a: 7, b: 5 }]
+  );
+  const grande = await jugar(
+    orga,
+    await crear(orga, "Abierto de 13 parejas", 13, {
+      formato: "eliminatoria",
+      formatoCuadro: { golesPorJuego: 7, mejorDe: 3 },
+    }),
+    3,
+    [{ a: 7, b: 2 }, { a: 5, b: 7 }, { a: 7, b: 6 }]
+  );
+
+  // Sesión de la cuenta de demostración, para entrar en la web sin pasar por el login
+  if (process.env.DEMO_TOKEN_FILE) {
+    const token = await signToken({
+      id: String(orga._id), email: orga.email, name: orga.name ?? "demo", role: [...orga.role].map(String),
+      status: orga.status, provider: orga.provider, imagen: "",
+    });
+    writeFileSync(process.env.DEMO_TOKEN_FILE, token);
+  }
+
+  app.listen(PUERTO, () => {
+    console.log(`API de demostración en http://localhost:${PUERTO}`);
+    for (const t of [directo, grupos, grande]) console.log(`  ${t.nombre}: /torneo/${t.id}`);
+  });
+})();

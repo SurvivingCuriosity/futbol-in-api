@@ -4,6 +4,7 @@ import { FanoutService } from "@/modules/Notificaciones/fanout.service";
 import { NotificacionService } from "@/modules/Notificaciones/notificacion.service";
 import { PartidaTexts } from "@/modules/Notificaciones/partida.texts";
 import { PartidaDoc, PartidaModel } from "@/modules/Partidas/partida.model";
+import { TorneoService } from "@/modules/Torneos/torneo.service";
 import { UserModel } from "@/modules/User/user.model";
 import {
   EstadoPartidaGuardado,
@@ -130,6 +131,7 @@ const tick = async (now = new Date()) => {
     recordatorios: () => enviarRecordatorios(now),
     avisosZona: () => enviarAvisosPendientes(now),
     dispositivos: () => limpiarDispositivos(now),
+    torneos: () => TorneoService.confirmarVencidos(now),
   };
 
   const result: Record<string, unknown> = {};

@@ -114,7 +114,7 @@ type SentPush = {
   body: string;
   channelId: string;
   priority: string;
-  data: { v: number; tipo: string; partidaId: string; url: string };
+  data: { v: number; tipo: string; url: string; partidaId?: string; torneoId?: string; partidoId?: string; equipoId?: string };
 };
 /** Todas las notificaciones "enviadas" desde el último reinicio de mocks */
 export const sentPushes = async (): Promise<SentPush[]> => {
