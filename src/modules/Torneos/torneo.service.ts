@@ -1168,6 +1168,10 @@ const enviarResultado = async (
     // Quien organiza o arbitra: el resultado vale al momento, también para corregir
     if (rol && ARBITRA.includes(rol)) {
       const corrige = partido.estado === "finalizado";
+      // El cuadro se montó con la clasificación de los grupos: cambiarla después lo dejaría contradiciéndola
+      if (corrige && partido.fase === "grupos" && cat.fase !== "grupos") {
+        throw apiError(409, "El cuadro ya está abierto: los resultados de grupos no se pueden cambiar", "GRUPOS_CERRADOS");
+      }
       const antes = { juegos: aMotor(partido).juegos, ganador: str(partido.ganador) };
       await cerrarPartido(t, cat, partido, juegos, formato);
       await registrar(t, user, corrige ? "resultado_corregido" : "resultado_introducido", {

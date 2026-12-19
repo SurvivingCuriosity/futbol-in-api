@@ -610,6 +610,23 @@ describe("generarCuadroDoble", () => {
     expect(final.ronda).toBeGreaterThan(Math.max(...ps.filter((p) => p !== final).map((p) => p.ronda)));
   });
 
+  it.each([4, 8, 16])("con %i parejas, dos retiradas antes de empezar no vuelven a aparecer en ningún partido", (n) => {
+    const todas = ids(n);
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const ps = retirarPareja(retirarPareja(generarCuadroDoble(todas), todas[i], 0), todas[j], 0);
+        const fuera = [todas[i], todas[j]];
+        // Ningún partido por jugar las espera: o está cerrado, o su hueco está marcado como ausente
+        const esperandolas = ps.filter(
+          (p) => p.estado !== "finalizado" && ((fuera.includes(p.parejaA!) && p.ausente !== "A") || (fuera.includes(p.parejaB!) && p.ausente !== "B"))
+        );
+        expect(esperandolas.map((p) => `${todas[i]}+${todas[j]}: ${p.id}`)).toEqual([]);
+        const jugados = jugarAlAzar(ps, azarFijo(i * n + j));
+        expect(jugados.some((p) => fuera.includes(p.parejaA!) || fuera.includes(p.parejaB!))).toBe(false);
+      }
+    }
+  });
+
   it("una retirada no atasca el cuadro", () => {
     const ps = retirarPareja(generarCuadroDoble(ids(8)), "p3", 0);
     const jugados = jugarAlAzar(ps, azarFijo(3));

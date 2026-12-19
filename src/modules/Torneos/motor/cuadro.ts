@@ -19,6 +19,14 @@ const colocar = (ps: Partido[], destino: Destino, pareja: string, ahora: number)
 
 /** La pareja pierde ese partido sin jugarlo */
 const darPorPerdido = (ps: Partido[], p: Partido, pareja: string, ahora: number) => {
+  // Ya cerrado: si lo ganó sin jugar porque su rival tampoco estaba, pasó al siguiente y tampoco lo juega.
+  // No se vuelve a cerrar: eso devolvería al cuadro a la rival, que también está retirada.
+  if (p.estado === "finalizado") {
+    if (p.ganador === pareja && p.siguienteGanador) {
+      darPorPerdido(ps, buscar(ps, p.siguienteGanador.partido), pareja, ahora);
+    }
+    return;
+  }
   const lado: Lado = p.parejaA === pareja ? "A" : "B";
   const rival = p[slot(otro(lado))];
   if (rival) cerrar(ps, p, rival, [], ahora, true);

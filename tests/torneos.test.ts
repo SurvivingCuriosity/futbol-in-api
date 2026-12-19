@@ -575,6 +575,21 @@ describe("desarrollo del torneo", () => {
       expect(res.status).toBe(400);
     });
 
+    it("un resultado de grupos se corrige mientras se juegan los grupos, pero no con el cuadro ya abierto", async () => {
+      const { orga, id } = await torneoManual(4, { categoria: { ...GRUPOS, pasan: 2 } });
+      let t = await jugarGrupos(orga, id, (await post(orga, `/torneos/${id}/sortear`, { numGrupos: 1 })).body.data);
+      const ruta = `/torneos/${id}/partidos/${t.partidos[0].id}/resultado`;
+
+      expect((await post(orga, ruta, { juegos: GANA_B })).status).toBe(200);
+
+      t = (await post(orga, `/torneos/${id}/cuadro`)).body.data;
+      const tabla = t.categorias[0].grupos[0].tabla;
+      const res = await post(orga, ruta, { juegos: GANA_A });
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe("GRUPOS_CERRADOS");
+      expect((await ver(orga, id)).categorias[0].grupos[0].tabla).toEqual(tabla);
+    });
+
     it("pueden pasar todas: los grupos solo deciden el sitio de cada una en el cuadro", async () => {
       const { orga, id } = await torneoManual(7, { categoria: { ...GRUPOS, pasan: "todas" } });
       let t = (await post(orga, `/torneos/${id}/sortear`, { numGrupos: 2 })).body.data;
