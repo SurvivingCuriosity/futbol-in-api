@@ -115,6 +115,24 @@ bucket.file = ((ruta: string) => ({
     status: UserStatus.DONE,
   });
 
+  // Para simular un torneo con muchas sesiones a la vez: DEMO_JUGADORES=16 crea jugador1…jugador16@example.com / demo1234
+  // y deja sus sesiones en DEMO_JUGADORES_FILE (JSON: nombre de usuario → token)
+  const sesion = (u: UserDoc) =>
+    signToken({ id: String(u._id), email: u.email, name: u.name ?? "", role: [...u.role].map(String), status: u.status, provider: u.provider, imagen: "" });
+  const sesiones: Record<string, string> = {};
+  for (let i = 1; i <= Number(process.env.DEMO_JUGADORES ?? 0); i++) {
+    const u = (await UserModel.create({
+      email: `jugador${i}@example.com`,
+      name: `jugador${i}`,
+      nombre: `Jugador ${i}`,
+      password: await bcrypt.hash("demo1234", 4),
+      provider: Object.values(AuthProvider)[0],
+      status: UserStatus.DONE,
+    })) as unknown as UserDoc;
+    sesiones[u.name!] = await sesion(u);
+  }
+  if (process.env.DEMO_JUGADORES_FILE) writeFileSync(process.env.DEMO_JUGADORES_FILE, JSON.stringify(sesiones));
+
   // Unos bares en el mapa, para poder vincular un torneo a uno
   const bares = [
     ["Bar Pepe", "Rúa Nova 12", "Lugo, Lugo", -7.556, 43.012],

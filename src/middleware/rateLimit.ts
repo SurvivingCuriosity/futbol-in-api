@@ -28,7 +28,9 @@ const build = (
  * Lecturas públicas que la web pide desde servidor (pocas IP compartidas):
  * quedan fuera del límite global para no bloquear el renderizado de landings.
  */
-const PUBLIC_READ_PREFIXES = ["/futbolines", "/ranking", "/user/count", "/health"];
+// "/torneos": durante un torneo cada móvil pregunta cada 5 s si ha cambiado algo, y todo el bar sale por la misma IP
+// (su wifi): con el límite global, a partir de unos 25 móviles se quedaban todos bloqueados, organizador incluido.
+const PUBLIC_READ_PREFIXES = ["/futbolines", "/ranking", "/user/count", "/health", "/torneos"];
 const isPublicRead = (req: Request) =>
   req.method === "GET" &&
   PUBLIC_READ_PREFIXES.some((prefix) => req.path.startsWith(prefix));
