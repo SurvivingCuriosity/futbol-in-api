@@ -5,6 +5,8 @@
 
 export type Lado = "A" | "B";
 export type Fase = "grupos" | "cuadro";
+/** Solo con doble eliminación: a qué cuadro pertenece el partido */
+export type Cuadro = "ganadores" | "perdedores" | "final";
 
 export type EstadoPartido =
   | "pendiente"
@@ -35,6 +37,7 @@ export type Partido = {
   fase: Fase;
   /** Solo en fase de grupos */
   grupo?: number;
+  cuadro?: Cuadro;
   /** 1 = primera ronda */
   ronda: number;
   posicion: number;
@@ -44,7 +47,7 @@ export type Partido = {
   /** La pareja de ese lado se retiró antes de conocerse su rival: el rival pasa sin jugar */
   ausente?: Lado;
   siguienteGanador?: Destino;
-  /** Tercer puesto hoy; doble eliminación y consolación más adelante */
+  /** Tercer puesto, o la bajada al cuadro de perdedores en doble eliminación */
   siguientePerdedor?: Destino;
   estado: EstadoPartido;
   juegos: Juego[];

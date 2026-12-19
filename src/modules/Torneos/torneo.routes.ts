@@ -72,6 +72,8 @@ router.post("/torneos/:id/sortear", ...torneo, validate(sortearSchema), response
 router.post("/torneos/:id/deshacer-sorteo", ...torneo, categoria, responseHandler(C.deshacerSorteo));
 router.post("/torneos/:id/cuadro", ...torneo, categoria, responseHandler(C.abrirCuadro));
 
+router.post("/torneos/:id/inscripcion/codigo", ...torneo, responseHandler(C.regenerarCodigo));
+
 /* —— Parejas —— */
 router.post("/torneos/:id/parejas", ...torneo, validate(apuntarseSchema), responseHandler(C.apuntarse));
 router.post("/torneos/:id/parejas/equipo", ...torneo, validate(parejaEquipoSchema), responseHandler(C.altaEquipo));
@@ -88,6 +90,7 @@ router.patch(
   responseHandler(C.editarPareja)
 );
 router.delete("/torneos/:id/parejas/:parejaId", ...pareja, responseHandler(C.quitarPareja));
+router.post("/torneos/:id/parejas/:parejaId/aceptar", ...pareja, responseHandler(C.aceptarPareja));
 
 /* —— Plazas sin cuenta —— */
 const plaza = [...activo, validateParams(plazaParamsSchema)];

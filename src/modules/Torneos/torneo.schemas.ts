@@ -40,6 +40,10 @@ const categoria = z
     formatoSemifinal: formato.optional(),
     formatoFinal: formato.optional(),
     tercerPuesto: z.boolean().default(false),
+    /** doble = hace falta perder dos partidos para quedar fuera */
+    eliminacion: z.enum(["simple", "doble"]).default("simple"),
+    /** Con grupos y doble eliminación: las no clasificadas entran por el cuadro de perdedores */
+    repesca: z.boolean().default(false),
   })
   .refine(
     (c) => c.formato === "eliminatoria" || c.formatoGrupos,
@@ -49,13 +53,28 @@ const categoria = z
     message: "Con esas parejas no se llenan tantos grupos",
   });
 
-/** Sitio que no es un bar de la app (un pabellón, un local), tal como lo devuelve el buscador de direcciones */
+/**
+ * Sitio que no es un bar de la app (un pabellón, un local), tal como lo devuelve el buscador
+ * de direcciones. Las coordenadas son obligatorias: sitúan el torneo para enseñarlo a los de cerca.
+ */
 const lugar = z.object({
   nombre: z.string().trim().min(2).max(120),
   direccion: z.string().trim().max(200).optional(),
-  lat: z.number().min(-90).max(90).optional(),
-  lng: z.number().min(-180).max(180).optional(),
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
   googlePlaceId: z.string().max(300).optional(),
+});
+
+const inscripcion = z.object({
+  modos: z
+    .array(z.enum(MODOS_INSCRIPCION))
+    .min(1)
+    .refine((m) => new Set(m).size === m.length, { message: "Hay formas de apuntarse repetidas" })
+    // Abierto a todos o cerrado a quien organiza no se combinan con nada
+    .refine((m) => m.length === 1 || !m.some((x) => x === "libre" || x === "manual"), {
+      message: "«Libre» y «las apunto yo» no se combinan con otras formas",
+    }),
+  password: z.string().min(4).max(40).optional(),
 });
 
 export const crearTorneoSchema = z.object({
@@ -65,18 +84,13 @@ export const crearTorneoSchema = z.object({
   spotId: objectId.optional(),
   lugar: lugar.optional(),
   visibilidad: z.enum(VISIBILIDADES),
-  inscripcion: z
-    .object({
-      modo: z.enum(MODOS_INSCRIPCION),
-      password: z.string().min(4).max(40).optional(),
-    })
-    .refine((i) => i.modo !== "contrasena" || i.password, {
-      message: "Indica la contraseña del torneo",
-    }),
+  inscripcion: inscripcion.refine((i) => !i.modos.includes("contrasena") || i.password, {
+    message: "Indica la contraseña del torneo",
+  }),
   numMesas: z.number().int().min(1).max(100),
   categoria,
-}).refine((t) => !(t.spotId && t.lugar), {
-  message: "Indica un bar de la aplicación u otro sitio, no los dos",
+}).refine((t) => !!t.spotId !== !!t.lugar, {
+  message: "Indica dónde se juega: un bar de la aplicación u otro sitio",
 });
 export type CrearTorneoBody = z.infer<typeof crearTorneoSchema>;
 
@@ -86,6 +100,8 @@ export const editarTorneoSchema = z.object({
   visibilidad: z.enum(VISIBILIDADES).optional(),
   inscripcionAbierta: z.boolean().optional(),
   pausado: z.boolean().optional(),
+  /** Cambia cómo se apunta la gente; pasar a contraseña pide una */
+  inscripcion: inscripcion.optional(),
   /** Contraseña nueva para apuntarse; solo en torneos con inscripción por contraseña */
   password: z.string().min(4).max(40).optional(),
   numMesas: z.number().int().min(1).max(100).optional(),
@@ -107,6 +123,10 @@ export type SortearBody = z.infer<typeof sortearSchema>;
 export const apuntarseSchema = z.object({
   equipoId: objectId,
   password: z.string().max(40).optional(),
+  /** El código que lleva el QR de inscripción */
+  codigo: z.string().max(40).optional(),
+  /** El código del enlace del torneo, cuando no es público */
+  enlace: z.string().max(40).optional(),
   categoriaId: objectId.optional(),
 });
 export type ApuntarseBody = z.infer<typeof apuntarseSchema>;
@@ -166,5 +186,18 @@ export const codigoPlazaParamsSchema = z.object({
 export const cuentaPlazaSchema = z.object({ username: z.string().trim().min(1).max(40) });
 export const colaboradorParamsSchema = z.object({ id: objectId, userId: objectId });
 export const verQuerySchema = z.object({ t: z.string().max(64).optional() });
-export const listarQuerySchema = z.object({ spotId: objectId.optional() });
+export const listarQuerySchema = z
+  .object({
+    spotId: objectId.optional(),
+    /** Centro y radio (la zona de juego de quien mira): solo los torneos de dentro */
+    lat: z.coerce.number().min(-90).max(90).optional(),
+    lng: z.coerce.number().min(-180).max(180).optional(),
+    radioKm: z.coerce.number().positive().max(500).optional(),
+    /** Buscador: nombre del torneo, del sitio o ciudad */
+    q: z.string().trim().min(2).max(60).optional(),
+  })
+  .refine((f) => [f.lat, f.lng, f.radioKm].every((v) => v === undefined) || [f.lat, f.lng, f.radioKm].every((v) => v !== undefined), {
+    message: "Para buscar cerca indica lat, lng y radioKm",
+  });
+export type ListarQuery = z.infer<typeof listarQuerySchema>;
 export const trayectoriaQuerySchema = z.object({ equipoId: objectId.optional() });

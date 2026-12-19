@@ -68,6 +68,32 @@ const rechazado = async (torneo: TorneoDoc, partido: PartidoDoc, rechaza: Pareja
   });
 };
 
+// shortcut: estos dos avisos usan tipos que ya existen (nadie lee el tipo, solo decide el canal);
+// cuando se publique futbol-in-core con tipos propios, cambiarlos aquí.
+/** "Piden plaza": a quien organiza un torneo en el que se entra con su aprobación */
+const solicitud = (torneo: TorneoDoc, pareja: ParejaDoc) =>
+  NotificacionService.enviarSinFallar(
+    [
+      torneo.creadorId as Types.ObjectId,
+      ...torneo.colaboradores.filter((c) => c.rol === "organizador").map((c) => c.userId as Types.ObjectId),
+    ],
+    {
+      tipo: TipoNotificacion.TORNEO_CONFIRMAR,
+      title: `${pareja.nombre} pide plaza`,
+      body: `${torneo.nombre} · Entra para aceptar o rechazar`,
+      torneoId: String(torneo._id),
+    }
+  );
+
+/** "Ya estáis dentro": a la pareja que acaban de aceptar */
+const aceptada = (torneo: TorneoDoc, pareja: ParejaDoc) =>
+  NotificacionService.enviarSinFallar(cuentas(pareja), {
+    tipo: TipoNotificacion.TORNEO_TE_TOCA,
+    title: "Ya estáis dentro",
+    body: torneo.nombre,
+    torneoId: String(torneo._id),
+  });
+
 /** A quien acaban de invitar a un equipo */
 const equipoInvitacion = (equipo: EquipoDoc, creador: string) => {
   const invitado = equipo.jugadores[1]?.userId;
@@ -95,4 +121,6 @@ export const TorneoNotifier = {
   confirmar: sinFallar("confirmar resultado", confirmar),
   rechazado: sinFallar("resultado rechazado", rechazado),
   equipoInvitacion: sinFallar("invitación a equipo", equipoInvitacion),
+  solicitud: sinFallar("solicitud de plaza", solicitud),
+  aceptada: sinFallar("pareja aceptada", aceptada),
 };

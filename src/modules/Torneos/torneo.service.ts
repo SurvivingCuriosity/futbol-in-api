@@ -12,6 +12,7 @@ import { v4 as uuidv4 } from "uuid";
 import {
   aplicarResultado,
   generarCuadro,
+  generarCuadroDoble,
   noPresentado,
   ordenarClasificados,
   retirarPareja,
@@ -24,6 +25,7 @@ import { clasificarGrupo, generarGrupos } from "./motor/grupos";
 import { asignarMesas } from "./motor/mesas";
 import { EstadoPartido, Fase, Formato, Formatos, Juego, Partido } from "./motor/tipos";
 import {
+  MODOS_EN_PRIVADO,
   ParejaDoc,
   ParejaTorneoModel,
   PartidoDoc,
@@ -35,6 +37,7 @@ import {
 import {
   ApuntarseBody,
   CrearTorneoBody,
+  ListarQuery,
   CabezasBody,
   EditarParejaBody,
   EditarTorneoBody,
@@ -136,7 +139,16 @@ const categoriaGuardable = (c: CrearTorneoBody["categoria"]) => ({
   ...c,
   pasan: typeof c.pasan === "number" ? c.pasan : undefined,
   pasanTodas: c.pasan === "todas",
+  // En doble eliminación el tercero sale del cuadro de perdedores
+  tercerPuesto: c.eliminacion === "simple" && c.tercerPuesto,
+  repesca: c.eliminacion === "doble" && c.formato === "grupos_eliminatoria" && c.repesca,
 });
+
+/** El cuadro de una categoría; `repesca` solo se usa en doble eliminación */
+const cuadroDe = (cat: Categoria, parejas: string[], repesca: string[] = []) =>
+  cat.eliminacion === "doble"
+    ? generarCuadroDoble(parejas, { repesca })
+    : generarCuadro(parejas, { tercerPuesto: cat.tercerPuesto });
 
 /** Lo opcional de una categoría, vacío: base para sustituir un formato por otro */
 const FORMATO_VACIO = {
@@ -160,6 +172,7 @@ const aMotor = (d: PartidoDoc, id: string = d.clave): Partido => ({
   id,
   fase: d.fase as Fase,
   grupo: d.grupo ?? undefined,
+  cuadro: (d.cuadro as Partido["cuadro"]) ?? undefined,
   ronda: d.ronda,
   posicion: d.posicion,
   parejaA: str(d.parejaA),
@@ -274,7 +287,17 @@ const trasCambio = async (torneo: TorneoDoc) => {
     const final = cuadro.find((p) => !p.siguienteGanador && p.clave !== "c-3")!;
     const tercero = cuadro.find((p) => p.clave === "c-3");
     const perdedor = (p: PartidoDoc) => (igual(p.ganador, p.parejaA) ? p.parejaB : p.parejaA);
-    const puestos = [final.ganador, perdedor(final), tercero?.ganador, tercero && perdedor(tercero)];
+    // Doble eliminación: tercera y cuarta son las dos últimas en caer del cuadro de perdedores
+    const previo = (p?: PartidoDoc) =>
+      p && cuadro.find((x) => x.cuadro === "perdedores" && x.siguienteGanador?.partido === p.clave);
+    const ultimo = previo(final);
+    const penultimo = previo(ultimo);
+    const puestos = [
+      final.ganador,
+      perdedor(final),
+      tercero ? tercero.ganador : ultimo && perdedor(ultimo),
+      tercero ? perdedor(tercero) : penultimo && perdedor(penultimo),
+    ];
 
     await ParejaTorneoModel.updateMany(
       { torneoId: torneo._id, categoriaId: cat._id },
@@ -360,7 +383,7 @@ const detalleDTO = async (torneo: TorneoDoc, viewer?: UserDoc | null) => {
   return {
     ...(await resumenDTO(torneo)),
     inscripcionAbierta: torneo.inscripcionAbierta,
-    modoInscripcion: torneo.inscripcion!.modo,
+    modosInscripcion: modosDe(torneo),
     pausado: torneo.pausado,
     version: torneo.version,
     mesas: torneo.mesas.map((m) => ({ numero: m.numero })),
@@ -377,6 +400,8 @@ const detalleDTO = async (torneo: TorneoDoc, viewer?: UserDoc | null) => {
       formatoSemifinal: c.formatoSemifinal ?? null,
       formatoFinal: c.formatoFinal ?? null,
       tercerPuesto: c.tercerPuesto,
+      eliminacion: c.eliminacion,
+      repesca: c.repesca,
       grupos: gruposDe(c).map((ids, n) => ({
         parejas: ids,
         tabla: clasificarGrupo(
@@ -387,7 +412,12 @@ const detalleDTO = async (torneo: TorneoDoc, viewer?: UserDoc | null) => {
         ),
       })),
     })),
-    parejas: await Promise.all(parejas.map((p) => parejaDTO(p, organiza))),
+    // Una solicitud sin aceptar solo la ven quien organiza y quien la pidió
+    parejas: await Promise.all(
+      parejas
+        .filter((p) => p.estado !== "pendiente" || organiza || p === miPareja)
+        .map((p) => parejaDTO(p, organiza))
+    ),
     partidos: partidos.map((p) => ({
       ...aMotor(p, String(p._id)),
       // Lo que hay que ganar en este partido: cambia en semifinales y final si se configuró
@@ -409,75 +439,82 @@ const detalleDTO = async (torneo: TorneoDoc, viewer?: UserDoc | null) => {
       ? avisosDe(torneo, partidos.filter((p) => igual(p.categoriaId, miPareja.categoriaId)), parejas, miPareja._id)
       : [],
     ...(rol && { tokenSeguimiento: torneo.tokenSeguimiento }),
+    // Lo que lleva el QR para apuntarse: solo quien organiza lo enseña
+    ...(organiza && modosDe(torneo).includes("qr") && { codigoInscripcion: torneo.inscripcion!.codigo }),
     ...(rol && {
       colaboradores: await colaboradoresDTO(torneo),
     }),
   };
 };
 
-/** Devuelve el torneo si quien lo pide puede verlo; si no, como si no existiera */
+/**
+ * Devuelve el torneo si quien lo pide puede verlo; si no, como si no existiera.
+ * `restringido`: llega con el enlace a un torneo solo para participantes y no
+ * participa, así que solo ve lo justo para apuntarse.
+ */
 const visible = async (id: string, viewer?: UserDoc | null, token?: string) => {
   const torneo = await TorneoModel.findById(id);
   if (!torneo) throw noEncontrado();
-  const puede =
-    torneo.visibilidad === "publico" ||
-    (!!token && token === torneo.tokenSeguimiento) ||
+  const conEnlace = !!token && token === torneo.tokenSeguimiento;
+  const dentro =
     !!rolDe(torneo, viewer) ||
     (!!viewer &&
-      !!(await ParejaTorneoModel.exists({ torneoId: id, "jugadores.userId": viewer._id })));
-  if (!puede) throw noEncontrado();
-  return torneo;
+      !!(await ParejaTorneoModel.exists({ torneoId: id, "jugadores.userId": viewer._id, estado: { $ne: "pendiente" } })));
+  const entero =
+    dentro || torneo.visibilidad === "publico" || (torneo.visibilidad === "privado" && conEnlace);
+  if (!entero && !conEnlace) throw noEncontrado();
+  return { torneo, restringido: !entero };
+};
+
+/** Las formas de apuntarse de un torneo; los de antes de poder elegir varias guardan una sola */
+const modosDe = (t: TorneoDoc): string[] =>
+  t.inscripcion!.modos?.length ? [...t.inscripcion!.modos] : [t.inscripcion!.modo ?? "manual"];
+
+const codigoNuevo = () => randomBytes(12).toString("base64url");
+
+const exigirModoValido = (visibilidad: string, modos: readonly string[]) => {
+  if (visibilidad === "participantes" && !modos.every((m) => MODOS_EN_PRIVADO.includes(m))) {
+    throw apiError(
+      400,
+      "Un torneo que solo ven sus participantes se apunta con QR o lo apuntas tú",
+      "MODO_NO_VALIDO"
+    );
+  }
 };
 
 /* ————— Torneo ————— */
 
 const mesas = (n: number) => Array.from({ length: n }, (_, i) => ({ numero: i + 1 }));
 
-const exigirLimiteMesas = (tipo: string, n: number) => {
-  if (tipo === "bar" && n > TORNEOS.BAR.MAX_MESAS) {
-    throw apiError(
-      400,
-      `Un torneo de bar admite hasta ${TORNEOS.BAR.MAX_MESAS} mesas`,
-      "TORNEO_BAR_LIMITE"
-    );
-  }
-};
-
 const crear = async (user: UserDoc, body: CrearTorneoBody) => {
-  const elevado = isElevatedRole(user.role);
-  if (!TORNEOS.CREACION_ABIERTA && !user.torneos?.crear && !elevado) {
-    throw apiError(
-      403,
-      "La creación de torneos está en pruebas. Escríbenos por Instagram para pedir acceso",
-      "TORNEOS_BETA_CERRADA"
-    );
-  }
-  if (body.tipo === "grande" && !user.torneos?.grandes && !elevado) {
+  if (body.tipo === "grande" && !user.torneos?.grandes && !isElevatedRole(user.role)) {
     throw apiError(
       403,
       "Para crear torneos grandes escríbenos por Instagram",
       "TORNEO_GRANDE_NO_PERMITIDO"
     );
   }
-  exigirLimiteMesas(body.tipo, body.numMesas);
 
   const spot = body.spotId
-    ? await FutbolinModel.findById(body.spotId, { nombre: 1, ciudad: 1 }).lean()
+    ? await FutbolinModel.findById(body.spotId, { nombre: 1, ciudad: 1, location: 1 }).lean()
     : null;
   if (body.spotId && !spot) throw apiError(404, "Futbolín no encontrado", "SPOT_NO_ENCONTRADO");
 
+  exigirModoValido(body.visibilidad, body.inscripcion.modos);
   const torneo = await TorneoModel.create({
     tipo: body.tipo,
     nombre: body.nombre,
     fecha: body.fecha,
     ...(spot && { spotId: spot._id, spot: { nombre: spot.nombre, ciudad: spot.ciudad } }),
     ...(body.lugar && { lugar: body.lugar }),
+    location: spot?.location ?? { type: "Point", coordinates: [body.lugar!.lng, body.lugar!.lat] },
     visibilidad: body.visibilidad,
     inscripcion: {
-      modo: body.inscripcion.modo,
-      ...(body.inscripcion.modo === "contrasena" && {
+      modos: body.inscripcion.modos,
+      ...(body.inscripcion.modos.includes("contrasena") && {
         passwordHash: await bcrypt.hash(body.inscripcion.password!, 10),
       }),
+      ...(body.inscripcion.modos.includes("qr") && { codigo: codigoNuevo() }),
     },
     creadorId: user._id,
     mesas: mesas(body.numMesas),
@@ -488,21 +525,28 @@ const crear = async (user: UserDoc, body: CrearTorneoBody) => {
   return detalleDTO(torneo, user);
 };
 
-const ver = async (id: string, viewer?: UserDoc | null, token?: string) =>
-  detalleDTO(await visible(id, viewer, token), viewer);
-
-const version = async (id: string, viewer?: UserDoc | null, token?: string) => ({
-  version: (await visible(id, viewer, token)).version,
-});
-
-/** Lo que esta cuenta puede crear; la web lo usa para enseñar u ocultar la entrada a torneos */
-const permisos = (user: UserDoc) => {
-  const elevado = isElevatedRole(user.role);
+const ver = async (id: string, viewer?: UserDoc | null, token?: string) => {
+  const { torneo, restringido } = await visible(id, viewer, token);
+  const dto = await detalleDTO(torneo, viewer);
+  if (!restringido) return dto;
+  // Sin parejas, partidos ni grupos: quién juega y cómo va es solo para quien participa
   return {
-    crear: TORNEOS.CREACION_ABIERTA || !!user.torneos?.crear || elevado,
-    grandes: !!user.torneos?.grandes || elevado,
+    ...dto,
+    restringido: true,
+    parejas: [],
+    partidos: [],
+    categorias: dto.categorias.map((c) => ({ ...c, grupos: [] })),
   };
 };
+
+const version = async (id: string, viewer?: UserDoc | null, token?: string) => ({
+  version: (await visible(id, viewer, token)).torneo.version,
+});
+
+/** Torneos de bar los crea cualquiera; los grandes, solo las cuentas autorizadas */
+const permisos = (user: UserDoc) => ({
+  grandes: !!user.torneos?.grandes || isElevatedRole(user.role),
+});
 
 /**
  * Lo que le toca hacer a una pareja en un torneo, con nombres en vez de ids:
@@ -610,11 +654,31 @@ const mios = async (user: UserDoc) => {
   return Promise.all(torneos.map(resumenDTO));
 };
 
-const publicos = async (spotId?: string) => {
+const RADIO_TIERRA_KM = 6378.1;
+const VARIANTES: Record<string, string> = { a: "[aáàä]", e: "[eéèë]", i: "[iíìï]", o: "[oóòö]", u: "[uúùü]", n: "[nñ]" };
+/** Lo buscado como expresión que no distingue mayúsculas ni tildes: "penon" encuentra "Peñón" */
+const buscable = (texto: string) =>
+  new RegExp(
+    texto
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      .replace(/[aeioun]/gi, (letra) => VARIANTES[letra.toLowerCase()]),
+    "i"
+  );
+
+const publicos = async ({ spotId, lat, lng, radioKm, q }: ListarQuery = {}) => {
+  const texto = q && buscable(q);
   const torneos = await TorneoModel.find({
     visibilidad: "publico",
     estado: { $ne: "finalizado" },
     ...(spotId && { spotId }),
+    ...(radioKm && {
+      location: { $geoWithin: { $centerSphere: [[lng, lat], radioKm / RADIO_TIERRA_KM] } },
+    }),
+    ...(texto && {
+      $or: ["nombre", "spot.nombre", "spot.ciudad", "lugar.nombre", "lugar.direccion"].map((campo) => ({ [campo]: texto })),
+    }),
   })
     .sort({ fecha: 1 })
     .limit(50);
@@ -624,17 +688,27 @@ const publicos = async (spotId?: string) => {
 const editar = async (user: UserDoc, id: string, body: EditarTorneoBody) => {
   const torneo = await conBloqueo(id, async (t) => {
     exigir(t, user, ORGANIZA);
-    const { numMesas, categoria, password, ...simples } = body;
+    const { numMesas, categoria, password, inscripcion, ...simples } = body;
+
+    exigirModoValido(simples.visibilidad ?? t.visibilidad, inscripcion?.modos ?? modosDe(t));
+    if (inscripcion) {
+      const ins = t.inscripcion!;
+      if (inscripcion.modos.includes("contrasena")) {
+        if (inscripcion.password) ins.passwordHash = await bcrypt.hash(inscripcion.password, 10);
+        else if (!ins.passwordHash) throw apiError(400, "Indica la contraseña del torneo", "FALTA_CONTRASENA");
+      }
+      if (inscripcion.modos.includes("qr") && !ins.codigo) ins.codigo = codigoNuevo();
+      ins.modos = inscripcion.modos;
+    }
 
     if (password !== undefined) {
-      if (t.inscripcion!.modo !== "contrasena") {
+      if (!modosDe(t).includes("contrasena")) {
         throw apiError(409, "Este torneo no se apunta con contraseña", "SIN_CONTRASENA");
       }
       t.inscripcion!.passwordHash = await bcrypt.hash(password, 10);
     }
 
     if (numMesas !== undefined) {
-      exigirLimiteMesas(t.tipo, numMesas);
       const enUso = await PartidoTorneoModel.exists({
         torneoId: t._id,
         estado: { $in: ["llamado", "en_juego"] },
@@ -648,7 +722,7 @@ const editar = async (user: UserDoc, id: string, body: EditarTorneoBody) => {
       if (cat.fase !== "inscripcion") {
         throw apiError(409, "El formato no se puede cambiar tras el sorteo", "SORTEO_HECHO");
       }
-      const apuntadas = await ParejaTorneoModel.countDocuments({ torneoId: t._id, categoriaId: cat._id });
+      const apuntadas = await ParejaTorneoModel.countDocuments({ torneoId: t._id, categoriaId: cat._id, estado: { $ne: "pendiente" } });
       if (categoria.plazas && categoria.plazas < apuntadas) {
         throw apiError(409, `Ya hay ${apuntadas} parejas apuntadas`, "PLAZAS_INSUFICIENTES");
       }
@@ -658,7 +732,7 @@ const editar = async (user: UserDoc, id: string, body: EditarTorneoBody) => {
     const antes = Object.fromEntries(Object.keys(simples).map((k) => [k, t.get(k)]));
     t.set(simples);
     // La contraseña no se guarda en el historial: solo que se cambió
-    await registrar(t, user, "torneo_editado", { antes, despues: { ...simples, numMesas, categoria, ...(password && { password: "cambiada" }) } });
+    await registrar(t, user, "torneo_editado", { antes, despues: { ...simples, numMesas, categoria, ...(inscripcion && { inscripcion: inscripcion.modos }), ...((password || inscripcion?.password) && { password: "cambiada" }) } });
     await llamarMesas(t);
   });
   return detalleDTO(torneo, user);
@@ -707,6 +781,8 @@ const sortear = async (user: UserDoc, id: string, { categoriaId, ...pedido }: So
     if (parejas.length < 2) {
       throw apiError(409, "Hacen falta al menos 2 parejas para sortear", "FALTAN_PAREJAS");
     }
+    // Las solicitudes que nadie aceptó se quedan fuera: tras el sorteo ya no pueden entrar
+    await ParejaTorneoModel.deleteMany({ torneoId: t._id, categoriaId: cat._id, estado: "pendiente" });
 
     if (cat.formato === "eliminatoria") {
       const cabezas = parejas
@@ -714,7 +790,7 @@ const sortear = async (user: UserDoc, id: string, { categoriaId, ...pedido }: So
         .sort((a, b) => a.cabezaDeSerie! - b.cabezaDeSerie!);
       const resto = barajar(parejas.filter((p) => p.cabezaDeSerie === null));
       const orden = [...cabezas, ...resto].map((p) => String(p._id));
-      await mutar(t, cat, () => generarCuadro(orden, { tercerPuesto: cat.tercerPuesto }));
+      await mutar(t, cat, () => cuadroDe(cat, orden));
       cat.fase = "cuadro";
     } else {
       // Lo que se diga ahora manda sobre lo previsto al crear: ya se sabe cuántas parejas hay
@@ -792,12 +868,11 @@ const abrirCuadro = async (user: UserDoc, id: string, categoriaId?: string) => {
         .map((f) => f.pareja)
         .filter((pareja) => !retiradas.includes(pareja))
     );
+    // Todas, de mejor a peor: primero las que pasan y detrás las que no
+    const orden = ordenarClasificados(tablas, Math.max(...tablas.map((g) => g.length)));
+    const pasan = cat.pasanTodas ? orden.length : ordenarClasificados(tablas, cat.pasan!).length;
     const cuadro = motor(() =>
-      generarCuadro(
-        // Con "todas" se recorre hasta la última del grupo más grande
-        ordenarClasificados(tablas, cat.pasanTodas ? Math.max(...tablas.map((g) => g.length)) : cat.pasan!),
-        { tercerPuesto: cat.tercerPuesto }
-      )
+      cuadroDe(cat, orden.slice(0, pasan), cat.repesca ? orden.slice(pasan) : [])
     );
     await mutar(t, cat, (ps) => [...ps, ...cuadro]);
     cat.fase = "cuadro";
@@ -813,7 +888,8 @@ const exigirInscripcion = async (t: TorneoDoc, cat: Categoria) => {
   if (cat.fase !== "inscripcion") {
     throw apiError(409, "La inscripción está cerrada", "INSCRIPCION_CERRADA");
   }
-  const total = await ParejaTorneoModel.countDocuments({ torneoId: t._id });
+  // Las solicitudes sin aceptar no ocupan plaza
+  const total = await ParejaTorneoModel.countDocuments({ torneoId: t._id, estado: { $ne: "pendiente" } });
   if ((t.tipo === "bar" && total >= TORNEOS.BAR.MAX_PAREJAS) || (cat.plazas && total >= cat.plazas)) {
     throw apiError(409, "El torneo está completo", "TORNEO_LLENO");
   }
@@ -827,7 +903,7 @@ const exigirLibres = async (t: TorneoDoc, userIds: unknown[]) => {
 };
 
 /** Inscribe un equipo en la categoría con una copia de su nombre, color, foto y jugadores */
-const inscribirEquipo = async (t: TorneoDoc, cat: Categoria, equipo: EquipoDoc) => {
+const inscribirEquipo = async (t: TorneoDoc, cat: Categoria, equipo: EquipoDoc, pendiente = false) => {
   await exigirLibres(t, equipo.jugadores.map((j) => j.userId));
   return ParejaTorneoModel.create({
     torneoId: t._id,
@@ -837,7 +913,36 @@ const inscribirEquipo = async (t: TorneoDoc, cat: Categoria, equipo: EquipoDoc) 
     color: equipo.color,
     foto: equipo.foto,
     jugadores: equipo.jugadores.map((j) => ({ userId: j.userId, nombre: j.nombre })),
+    ...(pendiente && { estado: "pendiente" }),
   });
+};
+
+/**
+ * Comprueba que quien se apunta trae lo que pide alguna de las formas del torneo.
+ * @returns si entra como solicitud pendiente de que la acepten
+ */
+const exigirEntrada = async (t: TorneoDoc, body: ApuntarseBody) => {
+  const modos = modosDe(t);
+  const { passwordHash, codigo } = t.inscripcion!;
+  if (modos.includes("manual")) {
+    throw apiError(403, "En este torneo las parejas las añade quien organiza", "SOLO_ORGANIZADOR");
+  }
+  const clave = apiError(403, "La contraseña del torneo no es correcta", "CONTRASENA_INCORRECTA");
+  const qr = apiError(403, "Escanea el QR del torneo para apuntarte", "CODIGO_INCORRECTO");
+  // Lo que se trae equivocado se dice: no se convierte en una solicitud sin avisar
+  if (modos.includes("contrasena") && body.password) {
+    if (await bcrypt.compare(body.password, passwordHash!)) return false;
+    throw clave;
+  }
+  if (modos.includes("qr") && body.codigo) {
+    if (body.codigo === codigo) return false;
+    throw qr;
+  }
+  const abierta = modos.includes("libre");
+  if (!abierta && !modos.includes("aprobacion")) throw modos.includes("contrasena") ? clave : qr;
+  // Sin clave se apunta o pide plaza quien puede verlo: si no es público, quien trae su enlace
+  if (t.visibilidad !== "publico" && body.enlace !== t.tokenSeguimiento) throw noEncontrado();
+  return !abierta;
 };
 
 const apuntarse = async (user: UserDoc, id: string, body: ApuntarseBody) => {
@@ -848,12 +953,7 @@ const apuntarse = async (user: UserDoc, id: string, body: ApuntarseBody) => {
       throw apiError(409, "La inscripción está cerrada", "INSCRIPCION_CERRADA");
     }
     await exigirInscripcion(t, cat);
-    if (t.inscripcion!.modo !== "contrasena") {
-      throw apiError(403, "En este torneo las parejas las añade quien organiza", "SOLO_ORGANIZADOR");
-    }
-    if (!(await bcrypt.compare(body.password ?? "", t.inscripcion!.passwordHash!))) {
-      throw apiError(403, "La contraseña del torneo no es correcta", "CONTRASENA_INCORRECTA");
-    }
+    const pide = await exigirEntrada(t, body);
 
     const equipo = await EquipoModel.findOne({
       _id: body.equipoId,
@@ -862,10 +962,40 @@ const apuntarse = async (user: UserDoc, id: string, body: ApuntarseBody) => {
     });
     if (!equipo) throw apiError(404, "Equipo no encontrado", "EQUIPO_NO_ENCONTRADO");
 
-    pareja = await inscribirEquipo(t, cat, equipo);
-    await registrar(t, user, "pareja_inscrita", { parejaId: pareja._id });
+    pareja = await inscribirEquipo(t, cat, equipo, pide);
+    await registrar(t, user, pide ? "pareja_solicitada" : "pareja_inscrita", { parejaId: pareja._id });
+    if (pide) await TorneoNotifier.solicitud(t, pareja);
   });
   return parejaDTO(pareja, false);
+};
+
+/** Quien organiza acepta una solicitud de plaza; rechazarla es borrar la pareja */
+const aceptarPareja = async (user: UserDoc, id: string, parejaId: string) => {
+  const torneo = await conBloqueo(id, async (t) => {
+    exigir(t, user, ORGANIZA);
+    const pareja = await ParejaTorneoModel.findOne({ _id: parejaId, torneoId: t._id });
+    if (!pareja) throw apiError(404, "Pareja no encontrada", "PAREJA_NO_ENCONTRADA");
+    if (pareja.estado !== "pendiente") return;
+    await exigirInscripcion(t, categoriaDe(t, String(pareja.categoriaId)));
+    pareja.estado = "activa";
+    await pareja.save();
+    await registrar(t, user, "pareja_aceptada", { parejaId });
+    await TorneoNotifier.aceptada(t, pareja);
+  });
+  return detalleDTO(torneo, user);
+};
+
+/** Otro código para el QR de inscripción: el anterior deja de valer */
+const regenerarCodigo = async (user: UserDoc, id: string) => {
+  const torneo = await conBloqueo(id, async (t) => {
+    exigir(t, user, ORGANIZA);
+    if (!modosDe(t).includes("qr")) {
+      throw apiError(409, "Este torneo no se apunta con QR", "SIN_QR");
+    }
+    t.inscripcion!.codigo = codigoNuevo();
+    await registrar(t, user, "codigo_regenerado");
+  });
+  return detalleDTO(torneo, user);
 };
 
 /** Quien organiza añade un equipo que ya existe, sea cual sea el modo de inscripción */
@@ -1385,6 +1515,8 @@ export const TorneoService = {
   abrirCuadro,
   ponerCabezas,
   apuntarse,
+  regenerarCodigo,
+  aceptarPareja,
   altaEquipo,
   altaManual,
   editarPareja,

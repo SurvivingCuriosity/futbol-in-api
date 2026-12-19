@@ -64,6 +64,18 @@ export const ordenarClasificados = (grupos: string[][], pasan: number): string[]
   return orden;
 };
 
+/** Orden de las cabezas de serie en un cuadro: [1,2] → [1,4,2,3] → [1,8,4,5,2,7,3,6]… */
+const siembra = (huecos: number) => {
+  let puestos = huecos < 2 ? [1] : [1, 2];
+  while (puestos.length < huecos) {
+    const n = puestos.length * 2;
+    puestos = puestos.flatMap((s) => [s, n + 1 - s]);
+  }
+  return puestos;
+};
+
+const base = { estado: "pendiente", juegos: [], ganador: null, mesa: null } as const;
+
 /**
  * Cuadro de eliminación simple. `parejas` llega de mejor a peor: la 1ª y la 2ª
  * solo pueden cruzarse en la final y las exenciones son para las mejores.
@@ -75,14 +87,7 @@ export const generarCuadro = (
   if (parejas.length < 2) throw new Error("Hacen falta al menos 2 parejas");
   const rondas = Math.ceil(Math.log2(parejas.length));
 
-  // [1,2] → [1,4,2,3] → [1,8,4,5,2,7,3,6]…
-  let puestos = [1, 2];
-  while (puestos.length < 2 ** rondas) {
-    const n = puestos.length * 2;
-    puestos = puestos.flatMap((s) => [s, n + 1 - s]);
-  }
-
-  const base = { estado: "pendiente", juegos: [], ganador: null, mesa: null } as const;
+  const puestos = siembra(2 ** rondas);
   const ps: Partido[] = [];
   for (let r = 1; r <= rondas; r++) {
     for (let pos = 0; pos < 2 ** (rondas - r); pos++) {
@@ -130,17 +135,108 @@ export const generarCuadro = (
   return ps;
 };
 
-/** Comprueba el marcador contra el formato y devuelve el lado ganador; lanza si no es válido */
+export const ID_FINAL_DOBLE = "f";
+
+/** Coloca en un hueco a quien llegue: una pareja fija, o quien gane o pierda un partido anterior */
+type Fuente = (partido: Partido, lado: Lado) => void;
+
+/**
+ * Doble eliminación: hace falta perder dos veces para quedar fuera. Quien
+ * pierde en el cuadro de ganadores baja al de perdedores, y las campeonas de
+ * los dos cuadros juegan una final a partido único.
+ *
+ * El cuadro de perdedores solo tiene partidos que se juegan: donde no llega
+ * rival (por las exenciones de la primera ronda), la pareja avanza de hueco.
+ *
+ * @param repesca parejas que entran directamente al cuadro de perdedores, de
+ *   mejor a peor (las no clasificadas de los grupos): quedan fuera a la primera
+ */
+export const generarCuadroDoble = (
+  parejas: string[],
+  { repesca = [] }: { repesca?: string[] } = {}
+): Partido[] => {
+  const ganadores: Partido[] = generarCuadro(parejas).map((p) => ({ ...p, cuadro: "ganadores" }));
+  const rondas = Math.max(...ganadores.map((p) => p.ronda));
+  const perdedores: Partido[] = [];
+  let ronda = 1;
+
+  const cruzar = (a: Fuente | null, b: Fuente | null): Fuente | null => {
+    if (!a || !b) return a ?? b;
+    const p: Partido = {
+      ...base,
+      juegos: [],
+      id: `p-r${ronda}-${perdedores.filter((x) => x.ronda === ronda).length}`,
+      fase: "cuadro",
+      cuadro: "perdedores",
+      ronda,
+      posicion: perdedores.filter((x) => x.ronda === ronda).length,
+      parejaA: null,
+      parejaB: null,
+    };
+    perdedores.push(p);
+    a(p, "A");
+    b(p, "B");
+    return (q, lado) => (p.siguienteGanador = { partido: q.id, lado });
+  };
+  /** Una tanda de cruces; la ronda solo avanza si de ella sale algún partido */
+  const tanda = (cruces: () => (Fuente | null)[]) => {
+    const fuentes = cruces();
+    if (perdedores.some((p) => p.ronda === ronda)) ronda++;
+    return fuentes;
+  };
+
+  // La repesca llena tantos huecos como parejas bajan de la primera ronda (o el doble, el cuádruple…)
+  let huecos = 2 ** (rondas - 1);
+  while (huecos < repesca.length) huecos *= 2;
+  let vivos: (Fuente | null)[] = siembra(huecos).map((s) => {
+    const pareja = repesca[s - 1];
+    return pareja ? (p, lado) => (p[slot(lado)] = pareja) : null;
+  });
+
+  for (let r = 1; r <= rondas; r++) {
+    const caen: (Fuente | null)[] = ganadores
+      .filter((p) => p.ronda === r)
+      // Una exención no deja perdedora
+      .map((p) => (p.estado === "finalizado" ? null : (q, lado) => (p.siguientePerdedor = { partido: q.id, lado })));
+    // En rondas alternas entran del revés: así tardan en reencontrarse con quien ya jugaron
+    if (r % 2 === 0) caen.reverse();
+
+    while (vivos.length > caen.length) {
+      vivos = tanda(() => vivos.flatMap((v, i) => (i % 2 ? [] : [cruzar(v, vivos[i + 1])])));
+    }
+    vivos = tanda(() => vivos.map((v, i) => cruzar(v, caen[i])));
+  }
+
+  const final: Partido = {
+    ...base,
+    juegos: [],
+    id: ID_FINAL_DOBLE,
+    fase: "cuadro",
+    cuadro: "final",
+    ronda: Math.max(rondas, ronda - 1) + 1,
+    posicion: 0,
+    parejaA: null,
+    parejaB: null,
+  };
+  ganadores.find((p) => p.ronda === rondas)!.siguienteGanador = { partido: final.id, lado: "A" };
+  vivos[0]!(final, "B");
+
+  return [...ganadores, ...perdedores, final];
+};
+
 /**
  * A qué se juega un partido según dónde cae: grupos, rondas previas,
  * semifinales o final. El tercer puesto se juega como las semifinales.
  */
 export const formatoDePartido = (
-  p: Pick<Partido, "id" | "fase" | "ronda">,
+  p: Pick<Partido, "id" | "fase" | "ronda" | "cuadro" | "siguienteGanador">,
   partidos: Pick<Partido, "fase" | "ronda">[],
   f: Formatos
 ): Formato => {
   if (p.fase === "grupos") return f.grupos ?? f.cuadro;
+  // Doble eliminación: la gran final, y las finales de cada cuadro como semifinales
+  if (p.cuadro === "final") return f.final ?? f.cuadro;
+  if (p.cuadro) return (p.siguienteGanador?.partido === ID_FINAL_DOBLE ? f.semifinal : null) ?? f.cuadro;
   const rondas = Math.max(...partidos.filter((x) => x.fase === "cuadro").map((x) => x.ronda));
   // El tercer puesto comparte ronda con la final: se mira antes
   if (p.id === "c-3" || p.ronda === rondas - 1) return f.semifinal ?? f.cuadro;

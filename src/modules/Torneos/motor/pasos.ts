@@ -29,7 +29,7 @@ export const pasosDe = (partidos: Partido[], pareja: string, enviados: Record<st
   for (const p of mios) {
     const rival = rivalDe(p);
     if (!rival) {
-      const previo = partidos.find((x) => x.siguienteGanador?.partido === p.id && x.estado !== "finalizado");
+      const previo = partidos.find((x) => (x.siguienteGanador?.partido === p.id || x.siguientePerdedor?.partido === p.id) && x.estado !== "finalizado");
       esperas.push({ tipo: "espera", motivo: "rival", partido: p.id, entre: [previo?.parejaA ?? null, previo?.parejaB ?? null] });
     } else if (p.estado === "enviado" && enviados[p.id] !== pareja) {
       const juegos = p.parejaA === pareja ? p.juegos : p.juegos.map((j) => ({ a: j.b, b: j.a }));

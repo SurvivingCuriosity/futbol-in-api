@@ -10,7 +10,7 @@ export const TorneoController = {
   crear: async (req: Req) => ok(await S.crear(req.dbUser!, req.validated!), "Torneo creado"),
   permisos: async (req: Req) => ok(S.permisos(req.dbUser!), "Permisos"),
   mios: async (req: Req) => ok(await S.mios(req.dbUser!), "Tus torneos"),
-  publicos: async (req: Req) => ok(await S.publicos(req.validatedQuery!.spotId), "Torneos"),
+  publicos: async (req: Req) => ok(await S.publicos(req.validatedQuery!), "Torneos"),
   ver: async (req: Req) => ok(await S.ver(id(req), req.dbUser, req.validatedQuery!.t), "Torneo"),
   version: async (req: Req) =>
     ok(await S.version(id(req), req.dbUser, req.validatedQuery!.t), "Versión"),
@@ -25,6 +25,7 @@ export const TorneoController = {
   abrirCuadro: async (req: Req) =>
     ok(await S.abrirCuadro(req.dbUser!, id(req), req.validated!.categoriaId), "Cuadro abierto"),
 
+  regenerarCodigo: async (req: Req) => ok(await S.regenerarCodigo(req.dbUser!, id(req)), "Código nuevo"),
   apuntarse: async (req: Req) =>
     ok(await S.apuntarse(req.dbUser!, id(req), req.validated!), "Pareja inscrita"),
   cambiarCartel: async (req: Req) => ok(await S.cambiarCartel(req.dbUser!, id(req), req.file), "Cartel actualizado"),
@@ -41,6 +42,8 @@ export const TorneoController = {
     ),
   ponerCabezas: async (req: Req) =>
     ok(await S.ponerCabezas(req.dbUser!, id(req), req.validated!), "Cabezas de serie guardadas"),
+  aceptarPareja: async (req: Req) =>
+    ok(await S.aceptarPareja(req.dbUser!, id(req), req.validatedParams!.parejaId), "Pareja aceptada"),
   quitarPareja: async (req: Req) =>
     ok(await S.quitarPareja(req.dbUser!, id(req), req.validatedParams!.parejaId), "Pareja retirada"),
 

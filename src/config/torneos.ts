@@ -16,10 +16,8 @@ export const EQUIPOS = {
 } as const;
 
 export const TORNEOS = {
-  /** Beta cerrada: mientras sea false, solo crean torneos las cuentas autorizadas */
-  CREACION_ABIERTA: process.env.TORNEOS_CREACION_ABIERTA === "true",
   /** Límites del torneo "de bar", el que puede crear cualquier cuenta */
-  BAR: { MAX_PAREJAS: 32, MAX_MESAS: 4, MAX_COLABORADORES: 1 },
+  BAR: { MAX_PAREJAS: 32, MAX_COLABORADORES: 1 },
   /** Minutos que tiene la pareja rival para confirmar o rechazar un resultado */
   PLAZO_CONFIRMACION_MIN: 5,
   /** Tiempo máximo que una operación reserva el torneo para sí */

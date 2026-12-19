@@ -11,6 +11,7 @@ import { UserDoc, UserModel } from "@/modules/User/user.model";
 import { FutbolinModel } from "@/modules/Futbolines/futbolin.model";
 import { AuthProvider, DistribucionFutbolin, TipoFutbolin, TipoLugar, UserStatus } from "futbol-in-core/enum";
 import { MongoMemoryServer } from "mongodb-memory-server";
+import bcrypt from "bcrypt";
 import mongoose from "mongoose";
 import { writeFileSync } from "node:fs";
 import { signToken } from "@/utils/jwt";
@@ -25,13 +26,14 @@ const COLORES = ["#E5484D", "#F76B15", "#FFC53D", "#30A46C", "#12A594", "#3E63DD
 
 type Torneo = Awaited<ReturnType<typeof TorneoService.crear>>;
 
-const crear = async (orga: UserDoc, nombre: string, parejas: number, categoria: object, numGrupos?: number) => {
+const crear = async (orga: UserDoc, nombre: string, spotId: unknown, parejas: number, categoria: object, numGrupos?: number) => {
   const { id } = await TorneoService.crear(orga, {
     tipo: "bar",
     nombre,
+    spotId: String(spotId),
     fecha: new Date(),
     visibilidad: "publico",
-    inscripcion: { modo: "manual" },
+    inscripcion: { modos: ["manual"] },
     numMesas: 2,
     categoria: { nombre: "General", tercerPuesto: true, ...categoria },
   } as never);
@@ -66,9 +68,10 @@ const jugar = async (orga: UserDoc, torneo: Torneo, n: number, juegos: { a: numb
   const orga = (await UserModel.create({
     email: "demo@example.com",
     name: "demo",
+    // Para entrar por el formulario de la web: demo@example.com / demo1234
+    password: await bcrypt.hash("demo1234", 4),
     provider: Object.values(AuthProvider)[0],
     status: UserStatus.DONE,
-    torneos: { crear: true },
   })) as unknown as UserDoc;
 
   // Unos bares en el mapa, para poder vincular un torneo a uno
@@ -78,7 +81,8 @@ const jugar = async (orga: UserDoc, torneo: Torneo, n: number, juegos: { a: numb
     ["Bar Manolo", "Avenida de Portugal 40", "Salamanca, Salamanca", -5.668, 40.958],
     ["Café Peñón", "Rúa do Príncipe 8", "Vigo, Pontevedra", -8.722, 42.237],
   ] as const;
-  await FutbolinModel.create(
+  // Cada torneo en un bar: uno en Lugo y dos en Salamanca, para ver la lista por zona
+  const [pepe, esquina, manolo] = await FutbolinModel.create(
     bares.map(([nombre, direccion, ciudad, lng, lat], i) => ({
       nombre, direccion, ciudad,
       googlePlaceId: `demo-${i}`,
@@ -92,7 +96,7 @@ const jugar = async (orga: UserDoc, torneo: Torneo, n: number, juegos: { a: numb
 
   const directo = await jugar(
     orga,
-    await crear(orga, "Torneo del Bar Pepe", 8, {
+    await crear(orga, "Torneo del Bar Pepe", pepe._id, 8, {
       formato: "eliminatoria",
       formatoCuadro: { golesPorJuego: 7, mejorDe: 1 },
     }),
@@ -101,7 +105,7 @@ const jugar = async (orga: UserDoc, torneo: Torneo, n: number, juegos: { a: numb
   );
   const grupos = await jugar(
     orga,
-    await crear(orga, "Liguilla de los jueves", 16, {
+    await crear(orga, "Liguilla de los jueves", esquina._id, 16, {
       formato: "grupos_eliminatoria",
       pasan: 2,
       formatoGrupos: { golesPorJuego: 7, mejorDe: 1 },
@@ -112,7 +116,7 @@ const jugar = async (orga: UserDoc, torneo: Torneo, n: number, juegos: { a: numb
   );
   const grande = await jugar(
     orga,
-    await crear(orga, "Abierto de 13 parejas", 13, {
+    await crear(orga, "Abierto de 13 parejas", manolo._id, 13, {
       formato: "eliminatoria",
       formatoCuadro: { golesPorJuego: 7, mejorDe: 3 },
     }),

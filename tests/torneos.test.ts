@@ -1,5 +1,6 @@
 import { verifyGoogleIdToken } from "@/infra/oidc.service";
-import { PartidoTorneoModel } from "@/modules/Torneos/torneo.models";
+import { PartidoTorneoModel, TorneoModel } from "@/modules/Torneos/torneo.models";
+import { Types } from "mongoose";
 import { UserModel } from "@/modules/User/user.model";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, bearer, clearPushes, createPlayer, createSpot, registerDevice, sentPushes } from "./helpers";
@@ -22,19 +23,18 @@ type Jugador = Awaited<ReturnType<typeof createPlayer>>;
 const GANA_A = [{ a: 7, b: 3 }];
 const GANA_B = [{ a: 2, b: 7 }];
 
-/** Cuenta autorizada a crear torneos durante la beta cerrada */
-const organizador = async (username = "orga") => {
-  const jugador = await createPlayer(username);
-  await UserModel.updateOne({ _id: jugador.id }, { $set: { "torneos.crear": true } });
-  return jugador;
-};
+/** Cualquier cuenta puede organizar un torneo de bar */
+const organizador = (username = "orga") => createPlayer(username);
 
+const SALAMANCA = { nombre: "Bar Pepe", direccion: "Calle Mayor 1, Salamanca", lat: 40.965, lng: -5.664 };
+const LUGO = { nombre: "Pabellón Municipal", direccion: "Rúa do Deporte 1, Lugo", lat: 43.01, lng: -7.55 };
 const BASE = {
   tipo: "bar",
+  lugar: SALAMANCA,
   nombre: "Torneo del Bar Pepe",
   fecha: "2027-01-10T17:00:00.000Z",
   visibilidad: "publico",
-  inscripcion: { modo: "contrasena", password: "futbolin" },
+  inscripcion: { modos: ["contrasena"], password: "futbolin" },
   numMesas: 1,
   categoria: { formato: "eliminatoria", formatoCuadro: { golesPorJuego: 7, mejorDe: 1 } },
 };
@@ -77,13 +77,6 @@ const resultado = (de: Jugador, id: string, t: any, clave: string, juegos = GANA
   post(de, `/torneos/${id}/partidos/${partido(t, clave).id}/resultado`, { juegos });
 
 describe("POST /torneos", () => {
-  it("en la beta cerrada solo crean torneos las cuentas autorizadas", async () => {
-    const ana = await createPlayer("ana");
-    const res = await crearTorneo(ana);
-    expect(res.status).toBe(403);
-    expect(res.body.error.code).toBe("TORNEOS_BETA_CERRADA");
-  });
-
   it("crea un torneo de bar abierto a inscripciones, con sus mesas y su categoría", async () => {
     const orga = await organizador();
     const res = await crearTorneo(orga, { numMesas: 2 });
@@ -103,12 +96,20 @@ describe("POST /torneos", () => {
   });
 
   it.each([
-    ["tiene más mesas de las permitidas en un torneo de bar", { numMesas: 5 }],
-    ["pide contraseña pero no la da", { inscripcion: { modo: "contrasena" } }],
+    ["pide contraseña pero no la da", { inscripcion: { modos: ["contrasena"] } }],
     ["es por grupos y no dice cuántos", { categoria: { ...BASE.categoria, formato: "grupos_eliminatoria" } }],
   ])("rechaza con 400 si %s", async (_, cambios) => {
     const orga = await organizador();
     expect((await crearTorneo(orga, cambios)).status).toBe(400);
+  });
+
+  it("un torneo de bar puede tener los futbolines que quiera", async () => {
+    const orga = await organizador();
+    const res = await crearTorneo(orga, { numMesas: 12 });
+    expect(res.status).toBe(200);
+    expect(res.body.data.mesas).toHaveLength(12);
+    const editado = await api().patch(`/torneos/${res.body.data.id}`).set(bearer(orga.token)).send({ numMesas: 20 });
+    expect(editado.body.data.mesas).toHaveLength(20);
   });
 
   it("un torneo grande necesita un permiso aparte", async () => {
@@ -736,7 +737,7 @@ describe("quién ve y gestiona un torneo", () => {
     const orga = await organizador();
     const spot = await createSpot();
 
-    const { data } = (await crearTorneo(orga, { spotId: String(spot._id) })).body;
+    const { data } = (await crearTorneo(orga, { spotId: String(spot._id), lugar: undefined })).body;
 
     expect(data.spot).toEqual({ id: String(spot._id), nombre: spot.nombre, ciudad: spot.ciudad });
     expect(data.lugar).toBeNull();
@@ -745,16 +746,57 @@ describe("quién ve y gestiona un torneo", () => {
 
   it("no admite a la vez un bar de la app y otro sitio", async () => {
     const orga = await organizador();
-    const res = await crearTorneo(orga, { spotId: "6b1d7d48216975323a602edb", lugar: { nombre: "Pabellón" } });
+    const res = await crearTorneo(orga, { spotId: "6b1d7d48216975323a602edb" });
     expect(res.status).toBe(400);
   });
 
-  it("dice a cada cuenta si puede crear torneos, para enseñarle o no la entrada", async () => {
+  it("no se crea sin sitio, ni con un sitio que no está localizado", async () => {
+    const orga = await organizador();
+    expect((await crearTorneo(orga, { lugar: undefined })).status).toBe(400);
+    expect((await crearTorneo(orga, { lugar: { nombre: "Pabellón" } })).status).toBe(400);
+  });
+
+  it("la lista se puede pedir por zona: solo los torneos dentro del radio", async () => {
+    const orga = await organizador();
+    const spot = await createSpot();
+    const [lng, lat] = spot.location.coordinates;
+    const enBar = (await crearTorneo(orga, { spotId: String(spot._id), lugar: undefined, nombre: "En el bar" })).body.data.id;
+    const enSalamanca = (await crearTorneo(orga, { nombre: "Charro" })).body.data.id;
+    const enLugo = (await crearTorneo(orga, { lugar: LUGO, nombre: "Lucense" })).body.data.id;
+    const ids = async (query: string) => (await api().get(`/torneos${query}`)).body.data.map((t: any) => t.id);
+
+    expect(await ids("?lat=40.96&lng=-5.66&radioKm=15")).toEqual(expect.arrayContaining([enSalamanca]));
+    expect(await ids("?lat=40.96&lng=-5.66&radioKm=15")).not.toContain(enLugo);
+    expect(await ids("?lat=43&lng=-7.56&radioKm=5")).toContain(enLugo);
+    // El torneo de un bar se sitúa donde está el bar
+    expect(await ids(`?lat=${lat}&lng=${lng}&radioKm=5`)).toContain(enBar);
+    expect((await ids("")).sort()).toEqual([enBar, enSalamanca, enLugo].sort());
+    expect((await api().get("/torneos?lat=40.96")).status).toBe(400);
+  });
+
+  it("el buscador encuentra por nombre del torneo, del sitio o ciudad, sin distinguir mayúsculas", async () => {
+    const orga = await organizador();
+    const charro = (await crearTorneo(orga, { nombre: "Charro" })).body.data.id;
+    const lucense = (await crearTorneo(orga, { lugar: LUGO, nombre: "Lucense" })).body.data.id;
+    const ids = async (q: string) => (await api().get(`/torneos?q=${encodeURIComponent(q)}`)).body.data.map((t: any) => t.id);
+
+    expect(await ids("lugo")).toEqual([lucense]);
+    expect(await ids("CHARRO")).toEqual([charro]);
+    expect(await ids("pabellón")).toEqual([lucense]);
+    // Sin tildes ni eñes, y al revés
+    expect(await ids("pabellon")).toEqual([lucense]);
+    expect(await ids("lugó")).toEqual([lucense]);
+    expect(await ids("(.*)")).toEqual([]);
+  });
+
+  it("dice a cada cuenta si puede crear torneos grandes", async () => {
     const permisos = async (de: Jugador) =>
       (await api().get("/torneos/permisos").set(bearer(de.token))).body.data;
 
-    expect(await permisos(await organizador())).toEqual({ crear: true, grandes: false });
-    expect(await permisos(await createPlayer("luis"))).toEqual({ crear: false, grandes: false });
+    const luis = await createPlayer("luis");
+    expect(await permisos(luis)).toEqual({ grandes: false });
+    await UserModel.updateOne({ _id: luis.id }, { $set: { "torneos.grandes": true } });
+    expect(await permisos(luis)).toEqual({ grandes: true });
   });
 
   it("lista mis torneos: los que organizo y los que juego", async () => {
@@ -781,7 +823,7 @@ describe("quién ve y gestiona un torneo", () => {
 });
 
 describe("quien organiza añade parejas con cuenta", () => {
-  const MANUAL = { inscripcion: { modo: "manual" } };
+  const MANUAL = { inscripcion: { modos: ["manual"] } };
   const nuevo = async (cambios: Record<string, unknown> = MANUAL) => {
     const orga = await organizador();
     return { orga, id: (await crearTorneo(orga, cambios)).body.data.id as string };
@@ -1095,7 +1137,7 @@ describe("PATCH /torneos/:id: contraseña", () => {
     const orga = await organizador();
     const id = (await crearTorneo(orga)).body.data.id as string;
     expect((await editar(orga, id, { password: "abc" })).status).toBe(400);
-    const manual = (await crearTorneo(orga, { inscripcion: { modo: "manual" } })).body.data.id as string;
+    const manual = (await crearTorneo(orga, { inscripcion: { modos: ["manual"] } })).body.data.id as string;
     const res = await editar(orga, manual, { password: "nueva-clave" });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe("SIN_CONTRASENA");
@@ -1321,5 +1363,375 @@ describe("plazas sin cuenta: reclamarlas y vincularlas", () => {
     const eventos = (await api().get(`/torneos/${id}/historial`).set(bearer(orga.token))).body.data;
     expect(eventos.slice(0, 3).map((e: any) => e.tipo)).toEqual(["plaza_asignada", "plaza_liberada", "plaza_reclamada"]);
     expect(eventos[2]).toMatchObject({ parejaId: parejas[0], actor: { nombre: "ana" }, antes: { nombre: "J1a" }, despues: { nombre: "ana" } });
+  });
+});
+
+describe("formas de apuntarse", () => {
+  const con = async (cambios: Record<string, unknown>) => {
+    const { uno, dos, equipoId } = await equipo("ana", "pablo");
+    const orga = await organizador();
+    const t = (await crearTorneo(orga, cambios)).body.data;
+    return { orga, t, id: t.id as string, uno, dos, equipoId };
+  };
+
+  it("con QR: el código solo lo ve quien organiza, y con él el equipo entra sin contraseña", async () => {
+    const { t, id, uno, equipoId } = await con({ inscripcion: { modos: ["qr"] } });
+    expect(t.modosInscripcion).toEqual(["qr"]);
+    expect(t.codigoInscripcion).toEqual(expect.any(String));
+    expect((await ver(uno, id)).codigoInscripcion).toBeUndefined();
+
+    const sin = await post(uno, `/torneos/${id}/parejas`, { equipoId });
+    const mal = await post(uno, `/torneos/${id}/parejas`, { equipoId, codigo: "otro" });
+    const bien = await post(uno, `/torneos/${id}/parejas`, { equipoId, codigo: t.codigoInscripcion });
+
+    expect([sin.status, sin.body.error.code]).toEqual([403, "CODIGO_INCORRECTO"]);
+    expect(mal.status).toBe(403);
+    expect(bien.status).toBe(200);
+  });
+
+  it("generar otro código deja sin valor el QR anterior", async () => {
+    const { orga, t, id, uno, equipoId } = await con({ inscripcion: { modos: ["qr"] } });
+    expect((await post(uno, `/torneos/${id}/inscripcion/codigo`)).status).toBe(403);
+
+    const nuevo = (await post(orga, `/torneos/${id}/inscripcion/codigo`)).body.data.codigoInscripcion;
+
+    expect(nuevo).toEqual(expect.any(String));
+    expect(nuevo).not.toBe(t.codigoInscripcion);
+    expect((await post(uno, `/torneos/${id}/parejas`, { equipoId, codigo: t.codigoInscripcion })).status).toBe(403);
+    expect((await post(uno, `/torneos/${id}/parejas`, { equipoId, codigo: nuevo })).status).toBe(200);
+  });
+
+  it("un torneo sin QR no tiene código que generar", async () => {
+    const { orga, id } = await con({});
+    const res = await post(orga, `/torneos/${id}/inscripcion/codigo`);
+    expect([res.status, res.body.error.code]).toEqual([409, "SIN_QR"]);
+  });
+
+  it("libre: en uno público se apunta cualquiera sin clave", async () => {
+    const { id, uno, equipoId } = await con({ inscripcion: { modos: ["libre"] } });
+    expect((await post(uno, `/torneos/${id}/parejas`, { equipoId })).status).toBe(200);
+  });
+
+  it("libre: en uno que solo se ve con el enlace hace falta el enlace", async () => {
+    const { t, id, uno, equipoId } = await con({ inscripcion: { modos: ["libre"] }, visibilidad: "privado" });
+    expect((await post(uno, `/torneos/${id}/parejas`, { equipoId })).status).toBe(404);
+    expect((await post(uno, `/torneos/${id}/parejas`, { equipoId, enlace: t.tokenSeguimiento })).status).toBe(200);
+  });
+
+  it("uno solo para participantes solo admite QR o que apunte quien organiza", async () => {
+    const orga = await organizador();
+    for (const inscripcion of [{ modos: ["contrasena"], password: "futbolin" }, { modos: ["libre"] }, { modos: ["aprobacion"] }]) {
+      const res = await crearTorneo(orga, { visibilidad: "participantes", inscripcion });
+      expect([res.status, res.body.error.code]).toEqual([400, "MODO_NO_VALIDO"]);
+    }
+    for (const modo of ["qr", "manual"]) {
+      expect((await crearTorneo(orga, { visibilidad: "participantes", inscripcion: { modos: [modo] } })).body.data.modosInscripcion).toEqual([modo]);
+    }
+  });
+
+  it("tampoco se puede hacer privado después uno que se apunta de otra forma", async () => {
+    const { orga, id } = await con({});
+    const res = await api().patch(`/torneos/${id}`).set(bearer(orga.token)).send({ visibilidad: "participantes" });
+    expect([res.status, res.body.error.code]).toEqual([400, "MODO_NO_VALIDO"]);
+    const juntos = await api().patch(`/torneos/${id}`).set(bearer(orga.token)).send({ visibilidad: "participantes", inscripcion: { modos: ["qr"] } });
+    expect(juntos.body.data).toMatchObject({ visibilidad: "participantes", modosInscripcion: ["qr"], codigoInscripcion: expect.any(String) });
+  });
+
+  it("la forma de apuntarse se puede cambiar; pasar a contraseña pide una", async () => {
+    const { orga, id, uno, equipoId } = await con({ inscripcion: { modos: ["manual"] } });
+    const editar = (inscripcion: Record<string, unknown>) => api().patch(`/torneos/${id}`).set(bearer(orga.token)).send({ inscripcion });
+
+    expect((await editar({ modos: ["contrasena"] })).status).toBe(400);
+    expect((await editar({ modos: ["contrasena"], password: "nueva1" })).body.data.modosInscripcion).toEqual(["contrasena"]);
+    expect((await post(uno, `/torneos/${id}/parejas`, { equipoId, password: "nueva1" })).status).toBe(200);
+    expect((await editar({ modos: ["libre"] })).body.data.modosInscripcion).toEqual(["libre"]);
+  });
+});
+
+describe("varias formas de apuntarse a la vez", () => {
+  const con = async (modos: string[], extra: Record<string, unknown> = {}) => {
+    const { uno, dos, equipoId } = await equipo("ana", "pablo");
+    const orga = await organizador();
+    const t = (await crearTorneo(orga, { inscripcion: { modos, password: "futbolin" }, ...extra })).body.data;
+    const apuntar = (cuerpo: Record<string, unknown> = {}) => post(uno, `/torneos/${t.id}/parejas`, { equipoId, ...cuerpo });
+    return { orga, t, id: t.id as string, uno, dos, equipoId, apuntar };
+  };
+
+  it("con QR y contraseña vale cualquiera de las dos", async () => {
+    const { orga, t, id, apuntar } = await con(["qr", "contrasena"]);
+    expect(t.modosInscripcion).toEqual(["qr", "contrasena"]);
+
+    const nada = await apuntar();
+    const conClave = await apuntar({ password: "futbolin" });
+    await api().delete(`/torneos/${id}/parejas/${conClave.body.data.id}`).set(bearer(orga.token));
+    const conQr = await apuntar({ codigo: t.codigoInscripcion });
+
+    expect([nada.status, nada.body.error.code]).toEqual([403, "CONTRASENA_INCORRECTA"]);
+    expect(conClave.body.data.estado).toBe("activa");
+    expect(conQr.body.data.estado).toBe("activa");
+  });
+
+  it("con QR y aprobación: quien escanea entra, quien no pide plaza", async () => {
+    const { orga, t, id, apuntar } = await con(["qr", "aprobacion"]);
+    const sinQr = await apuntar();
+    expect(sinQr.body.data.estado).toBe("pendiente");
+    await api().delete(`/torneos/${id}/parejas/${sinQr.body.data.id}`).set(bearer(orga.token));
+    expect((await apuntar({ codigo: t.codigoInscripcion })).body.data.estado).toBe("activa");
+  });
+
+  it("una contraseña o un código equivocados no se convierten en solicitud", async () => {
+    const { t, id, orga, apuntar } = await con(["qr", "contrasena", "aprobacion"]);
+    const clave = await apuntar({ password: "otra" });
+    const codigo = await apuntar({ codigo: "otro" });
+    expect([clave.status, clave.body.error.code]).toEqual([403, "CONTRASENA_INCORRECTA"]);
+    expect([codigo.status, codigo.body.error.code]).toEqual([403, "CODIGO_INCORRECTO"]);
+    expect((await ver(orga, id)).parejas).toEqual([]);
+    expect(t.codigoInscripcion).toEqual(expect.any(String));
+  });
+
+  it("libre y «las apunto yo» van solas; sin ninguna forma o repetidas no vale", async () => {
+    const orga = await organizador();
+    for (const modos of [["libre", "qr"], ["manual", "aprobacion"], [], ["qr", "qr"]]) {
+      expect((await crearTorneo(orga, { inscripcion: { modos, password: "futbolin" } })).status).toBe(400);
+    }
+  });
+
+  it("solo para participantes: con QR sí, con QR y algo más no", async () => {
+    const orga = await organizador();
+    const res = await crearTorneo(orga, { visibilidad: "participantes", inscripcion: { modos: ["qr", "aprobacion"] } });
+    expect([res.status, res.body.error.code]).toEqual([400, "MODO_NO_VALIDO"]);
+  });
+
+  it("un torneo guardado con una sola forma (antes de poder elegir varias) se sigue leyendo", async () => {
+    const { orga, id } = await con(["contrasena"]);
+    await TorneoModel.collection.updateOne({ _id: new Types.ObjectId(id) }, { $unset: { "inscripcion.modos": 1 }, $set: { "inscripcion.modo": "contrasena" } });
+    expect((await ver(orga, id)).modosInscripcion).toEqual(["contrasena"]);
+  });
+});
+
+describe("apuntarse con aprobación", () => {
+  const conSolicitud = async (cambios: Record<string, unknown> = {}) => {
+    const { uno, dos, equipoId } = await equipo("ana", "pablo");
+    const orga = await organizador();
+    const t = (await crearTorneo(orga, { inscripcion: { modos: ["aprobacion"] }, ...cambios })).body.data;
+    const id = t.id as string;
+    const pedir = (de: Jugador, cuerpo: Record<string, unknown> = {}) => post(de, `/torneos/${id}/parejas`, { equipoId, ...cuerpo });
+    const aceptar = (de: Jugador, parejaId: string) => post(de, `/torneos/${id}/parejas/${parejaId}/aceptar`);
+    return { orga, t, id, uno, dos, equipoId, pedir, aceptar };
+  };
+
+  it("pedir plaza deja a la pareja pendiente: la ven quien organiza y ella misma, nadie más", async () => {
+    const { orga, id, uno, dos, pedir } = await conSolicitud();
+    const luis = await createPlayer("luis");
+
+    const res = await pedir(uno);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.estado).toBe("pendiente");
+    expect((await ver(orga, id)).parejas).toMatchObject([{ nombre: "ana-pablo", estado: "pendiente" }]);
+    const suya = await ver(dos, id);
+    expect(suya.parejas).toHaveLength(1);
+    expect(suya.miParejaId).toBe(res.body.data.id);
+    expect((await ver(luis, id)).parejas).toEqual([]);
+    expect((await api().get(`/torneos/${id}`)).body.data.parejas).toEqual([]);
+  });
+
+  it("al aceptarla juega como cualquier otra; solo acepta quien organiza", async () => {
+    const { orga, id, uno, pedir, aceptar } = await conSolicitud();
+    const parejaId = (await pedir(uno)).body.data.id;
+
+    expect((await aceptar(uno, parejaId)).status).toBe(403);
+    const res = await aceptar(orga, parejaId);
+
+    expect(res.body.data.parejas).toMatchObject([{ id: parejaId, estado: "activa" }]);
+    expect((await api().get(`/torneos/${id}`)).body.data.parejas).toHaveLength(1);
+  });
+
+  it("rechazar es borrarla, y quien la pidió puede retirarla y volver a pedir", async () => {
+    const { orga, id, uno, pedir } = await conSolicitud();
+    const primera = (await pedir(uno)).body.data.id;
+    await api().delete(`/torneos/${id}/parejas/${primera}`).set(bearer(orga.token));
+    expect((await ver(orga, id)).parejas).toEqual([]);
+
+    const segunda = (await pedir(uno)).body.data.id;
+    expect((await api().delete(`/torneos/${id}/parejas/${segunda}`).set(bearer(uno.token))).status).toBe(200);
+    expect((await ver(orga, id)).parejas).toEqual([]);
+  });
+
+  it("una solicitud no ocupa plaza, y con el torneo lleno ni se acepta ni se pide", async () => {
+    const { orga, id, uno, pedir, aceptar } = await conSolicitud({ categoria: { ...BASE.categoria, plazas: 2 } });
+    const parejaId = (await pedir(uno)).body.data.id;
+    for (const n of [1, 2]) {
+      expect((await post(orga, `/torneos/${id}/parejas/manual`, { nombre: `Pareja ${n}`, jugadores: [`J${n}a`, `J${n}b`] })).status).toBe(200);
+    }
+    const otro = await equipo("marta", "luis");
+
+    const acepta = await aceptar(orga, parejaId);
+    const pide = await post(otro.uno, `/torneos/${id}/parejas`, { equipoId: otro.equipoId });
+
+    expect([acepta.status, acepta.body.error.code]).toEqual([409, "TORNEO_LLENO"]);
+    expect([pide.status, pide.body.error.code]).toEqual([409, "TORNEO_LLENO"]);
+  });
+
+  it("las que siguen pendientes al sortear se quedan fuera y desaparecen", async () => {
+    const { orga, id, uno, pedir } = await conSolicitud();
+    await pedir(uno);
+    for (const n of [1, 2]) await post(orga, `/torneos/${id}/parejas/manual`, { nombre: `Pareja ${n}`, jugadores: [`J${n}a`, `J${n}b`] });
+
+    const t = (await post(orga, `/torneos/${id}/sortear`)).body.data;
+
+    expect(t.parejas.map((p: any) => p.nombre).sort()).toEqual(["Pareja 1", "Pareja 2"]);
+    expect((await ver(uno, id)).miParejaId).toBeNull();
+  });
+
+  it("en uno que solo se ve con el enlace, pedir plaza necesita el enlace y no da acceso hasta que aceptan", async () => {
+    const { orga, t, id, uno, pedir, aceptar } = await conSolicitud({ visibilidad: "privado" });
+    expect((await pedir(uno)).status).toBe(404);
+    const parejaId = (await pedir(uno, { enlace: t.tokenSeguimiento })).body.data.id;
+    expect((await api().get(`/torneos/${id}`).set(bearer(uno.token))).status).toBe(404);
+    await aceptar(orga, parejaId);
+    expect((await api().get(`/torneos/${id}`).set(bearer(uno.token))).status).toBe(200);
+  });
+
+  it("avisa a quien organiza de la solicitud y a la pareja cuando entra", async () => {
+    const { orga, id, uno, dos, pedir, aceptar } = await conSolicitud();
+    const movil = { orga: await registerDevice(orga), ana: await registerDevice(uno), pablo: await registerDevice(dos) };
+    await clearPushes();
+
+    const parejaId = (await pedir(uno)).body.data.id;
+    expect((await sentPushes()).map((p) => [p.to, p.title, p.data.torneoId])).toEqual([[movil.orga, "ana-pablo pide plaza", id]]);
+
+    await clearPushes();
+    await aceptar(orga, parejaId);
+    const avisos = await sentPushes();
+    expect(avisos.map((p) => p.to).sort()).toEqual([movil.ana, movil.pablo].sort());
+    expect(avisos[0]).toMatchObject({ title: "Ya estáis dentro", body: "Torneo del Bar Pepe", data: { torneoId: id } });
+  });
+});
+
+describe("torneo solo para participantes", () => {
+  const privado = async () => {
+    const { uno, dos, equipoId } = await equipo("ana", "pablo");
+    const orga = await organizador();
+    const t = (await crearTorneo(orga, { visibilidad: "participantes", inscripcion: { modos: ["qr"] } })).body.data;
+    const conEnlace = (de?: Jugador) => {
+      const req = api().get(`/torneos/${t.id}?t=${t.tokenSeguimiento}`);
+      return de ? req.set(bearer(de.token)) : req;
+    };
+    return { orga, t, uno, dos, equipoId, conEnlace };
+  };
+
+  it("sin el enlace no existe para quien no participa", async () => {
+    const { t, uno } = await privado();
+    expect((await api().get(`/torneos/${t.id}`)).status).toBe(404);
+    expect((await api().get(`/torneos/${t.id}`).set(bearer(uno.token))).status).toBe(404);
+  });
+
+  it("con el enlace solo se ve lo justo para apuntarse: ni parejas ni partidos", async () => {
+    const { orga, t, conEnlace } = await privado();
+    await post(orga, `/torneos/${t.id}/parejas/manual`, { nombre: "Pareja 1", jugadores: ["J1a", "J1b"] });
+    const res = await conEnlace();
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ nombre: t.nombre, restringido: true, inscripcionAbierta: true, parejas: [], partidos: [] });
+    expect((await api().get(`/torneos/${t.id}/version?t=${t.tokenSeguimiento}`)).status).toBe(200);
+  });
+
+  it("quien se apunta ya lo ve entero, y quien organiza siempre", async () => {
+    const { orga, t, uno, equipoId, conEnlace } = await privado();
+    await post(orga, `/torneos/${t.id}/parejas/manual`, { nombre: "Pareja 1", jugadores: ["J1a", "J1b"] });
+    expect((await post(uno, `/torneos/${t.id}/parejas`, { codigo: t.codigoInscripcion, equipoId })).status).toBe(200);
+    for (const de of [uno, orga]) {
+      const visto = (await api().get(`/torneos/${t.id}`).set(bearer(de.token))).body.data;
+      expect(visto.restringido).toBeFalsy();
+      expect(visto.parejas).toHaveLength(2);
+    }
+    // El enlace sigue sin enseñar nada a quien no participa
+    expect((await conEnlace()).body.data.parejas).toEqual([]);
+  });
+
+  it("no sale en la lista de torneos abiertos", async () => {
+    const { t } = await privado();
+    const lista = await api().get("/torneos");
+    expect(JSON.stringify(lista.body.data)).not.toContain(t.id);
+  });
+});
+
+describe("doble eliminación", () => {
+  const SIETE = { golesPorJuego: 7, mejorDe: 1 };
+  const DOBLE = { formato: "eliminatoria", formatoCuadro: SIETE, eliminacion: "doble" };
+
+  it("si no se dice nada, el torneo es de KO directo", async () => {
+    const { orga, id } = await torneoManual(0);
+    expect((await ver(orga, id)).categorias[0]).toMatchObject({ eliminacion: "simple", repesca: false });
+  });
+
+  it("no hay partido por el tercer puesto: sale del cuadro de perdedores", async () => {
+    const { orga, id } = await torneoManual(0, { categoria: { ...DOBLE, tercerPuesto: true } });
+    expect((await ver(orga, id)).categorias[0]).toMatchObject({ eliminacion: "doble", tercerPuesto: false });
+  });
+
+  it("el sorteo crea los dos cuadros y la final, y quien pierde dos veces queda fuera", async () => {
+    const { orga, id, parejas } = await torneoManual(4, { categoria: DOBLE });
+    let t = (await post(orga, `/torneos/${id}/sortear`)).body.data;
+    expect(Object.fromEntries(t.partidos.map((p: any) => [p.clave, p.cuadro]))).toEqual({
+      "c-r1-0": "ganadores", "c-r1-1": "ganadores", "c-r2-0": "ganadores",
+      "p-r1-0": "perdedores", "p-r2-0": "perdedores", f: "final",
+    });
+
+    for (const clave of ["c-r1-0", "c-r1-1", "c-r2-0", "p-r1-0", "p-r2-0"]) {
+      t = (await resultado(orga, id, t, clave)).body.data;
+      expect(t.estado).toBe("en_curso");
+    }
+    // La 4 perdió en ganadores, ganó el cuadro de perdedores y juega la final
+    expect(partido(t, "f")).toMatchObject({ parejaA: parejas[0], parejaB: parejas[3] });
+    t = (await resultado(orga, id, t, "f")).body.data;
+
+    expect(t.estado).toBe("finalizado");
+    const puestos = Object.fromEntries(t.parejas.map((p: any) => [p.id, p.puestoFinal]));
+    expect(parejas.map((p) => puestos[p])).toEqual([1, 3, 4, 2]);
+  });
+
+  it("la final se juega con el formato de la final", async () => {
+    const FINAL = { golesPorJuego: 9, mejorDe: 3 };
+    const { orga, id } = await torneoManual(4, { categoria: { ...DOBLE, formatoFinal: FINAL } });
+    const t = (await post(orga, `/torneos/${id}/sortear`)).body.data;
+    expect(partido(t, "f").formato).toEqual(FINAL);
+    expect(partido(t, "c-r2-0").formato).toEqual(SIETE);
+  });
+
+  describe("con fase de grupos", () => {
+    const GRUPOS = { ...DOBLE, formato: "grupos_eliminatoria", formatoGrupos: SIETE, numGrupos: 2, pasan: 2 };
+    const hastaElCuadro = async (categoria: Record<string, unknown>) => {
+      const { orga, id } = await torneoManual(8, { categoria });
+      let t = (await post(orga, `/torneos/${id}/sortear`)).body.data;
+      for (const p of t.partidos) {
+        t = (await post(orga, `/torneos/${id}/partidos/${p.id}/resultado`, { juegos: GANA_A })).body.data;
+      }
+      t = (await post(orga, `/torneos/${id}/cuadro`)).body.data;
+      const fuera = t.categorias[0].grupos.flatMap((g: any) => g.tabla.slice(2).map((f: any) => f.pareja));
+      const enCuadro = t.partidos
+        .filter((p: any) => p.fase === "cuadro")
+        .flatMap((p: any) => [p.parejaA, p.parejaB])
+        .filter(Boolean);
+      return { t, fuera, enCuadro };
+    };
+
+    it("las no clasificadas quedan fuera", async () => {
+      const { t, fuera, enCuadro } = await hastaElCuadro(GRUPOS);
+      expect(t.partidos.some((p: any) => p.cuadro === "perdedores")).toBe(true);
+      expect(enCuadro.filter((id: string) => fuera.includes(id))).toEqual([]);
+    });
+
+    it("con repesca, las no clasificadas entran por el cuadro de perdedores", async () => {
+      const { t, fuera } = await hastaElCuadro({ ...GRUPOS, repesca: true });
+      expect(t.categorias[0].repesca).toBe(true);
+      const primera = t.partidos.filter((p: any) => p.cuadro === "perdedores" && p.ronda === 1);
+      expect(primera.flatMap((p: any) => [p.parejaA, p.parejaB]).sort()).toEqual([...fuera].sort());
+    });
+  });
+
+  it("la repesca solo existe con grupos y doble eliminación", async () => {
+    const { orga, id } = await torneoManual(0, { categoria: { formato: "eliminatoria", formatoCuadro: SIETE, repesca: true } });
+    expect((await ver(orga, id)).categorias[0].repesca).toBe(false);
   });
 });

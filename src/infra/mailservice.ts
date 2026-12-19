@@ -7,7 +7,7 @@ export const transporter = nodemailer.createTransport({
   auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
 });
 
-const VERDE = "#6ed559";
+const VERDE = "#a3e635";
 // Poppins solo se ve en Apple Mail; Gmail y Outlook ignoran las fuentes web y usan Arial
 const FUENTE = "'Poppins',Arial,Helvetica,sans-serif";
 const LOGO = "https://futbolin.app/favicon/icon-192x192.png";

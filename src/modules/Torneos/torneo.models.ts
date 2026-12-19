@@ -4,9 +4,21 @@ const { ObjectId, Mixed } = Schema.Types;
 
 export const TIPOS_TORNEO = ["bar", "grande"] as const;
 export const ESTADOS_TORNEO = ["inscripcion", "en_curso", "finalizado"] as const;
-export const VISIBILIDADES = ["publico", "privado"] as const;
+/**
+ * publico: lo ve cualquiera y sale en las listas. privado: solo con su enlace.
+ * participantes: solo quien juega u organiza; el enlace enseña lo justo para apuntarse.
+ */
+export const VISIBILIDADES = ["publico", "privado", "participantes"] as const;
 /** contrasena: se apunta quien la sabe · manual: solo añade parejas quien organiza */
-export const MODOS_INSCRIPCION = ["contrasena", "manual"] as const;
+/**
+ * Cómo se apuntan los jugadores (quien organiza puede añadir parejas siempre). Un torneo
+ * admite varias a la vez, salvo `libre` y `manual`, que van solas:
+ * qr = con el código que lleva el QR; contrasena = escribiéndola; libre = sin clave;
+ * aprobacion = piden plaza y quien organiza acepta; manual = solo quien organiza.
+ */
+export const MODOS_INSCRIPCION = ["qr", "contrasena", "libre", "aprobacion", "manual"] as const;
+/** Un torneo que solo ven sus participantes no se puede abrir para apuntarse desde fuera */
+export const MODOS_EN_PRIVADO: readonly string[] = ["qr", "manual"];
 export const ROLES_COLABORADOR = ["organizador", "arbitro"] as const;
 export const FORMATOS_CATEGORIA = ["eliminatoria", "grupos_eliminatoria"] as const;
 export const FASES_CATEGORIA = ["inscripcion", "grupos", "cuadro", "finalizada"] as const;
@@ -35,6 +47,8 @@ const CategoriaSchema = new Schema({
   formatoSemifinal: { type: FormatoSchema },
   formatoFinal: { type: FormatoSchema },
   tercerPuesto: { type: Boolean, default: false },
+  eliminacion: { type: String, enum: ["simple", "doble"], default: "simple" },
+  repesca: { type: Boolean, default: false },
   fase: { type: String, enum: FASES_CATEGORIA, default: "inscripcion" },
   /** Composición de cada grupo tras el sorteo */
   grupos: { type: [[ObjectId]], default: [] },
@@ -50,10 +64,20 @@ const TorneoSchema = new Schema(
     spot: { nombre: String, ciudad: String },
     /** Dónde se juega cuando no es un bar de la app */
     lugar: { nombre: String, direccion: String, lat: Number, lng: Number, googlePlaceId: String },
+    // GeoJSON [lng, lat] del bar o del sitio: con esto la lista enseña los torneos de cerca.
+    // Sin definir (nunca un objeto vacío) en los torneos anteriores, o el índice los rechaza.
+    location: {
+      type: { type: String, enum: ["Point"] },
+      coordinates: { type: [Number], default: undefined },
+    },
     visibilidad: { type: String, enum: VISIBILIDADES, required: true },
     inscripcion: {
-      modo: { type: String, enum: MODOS_INSCRIPCION, required: true },
+      modos: { type: [String], enum: MODOS_INSCRIPCION },
+      /** Los torneos creados cuando solo se podía elegir una forma; se lee con `modosDe` */
+      modo: { type: String, enum: MODOS_INSCRIPCION },
       passwordHash: { type: String },
+      /** Lo que lleva el QR para apuntarse; se puede generar otro */
+      codigo: { type: String },
     },
     inscripcionAbierta: { type: Boolean, default: true },
     estado: { type: String, enum: ESTADOS_TORNEO, default: "inscripcion" },
@@ -92,6 +116,7 @@ const TorneoSchema = new Schema(
 );
 TorneoSchema.index({ creadorId: 1, fecha: -1 });
 TorneoSchema.index({ "colaboradores.userId": 1 });
+TorneoSchema.index({ location: "2dsphere" });
 TorneoSchema.index({ visibilidad: 1, estado: 1, spotId: 1, fecha: 1 });
 
 /** Inscripción de una pareja en una categoría. Guarda copia del equipo tal como era. */
@@ -121,7 +146,8 @@ const ParejaSchema = new Schema(
     /** 1 = mejor; sin valor = entra al sorteo */
     cabezaDeSerie: { type: Number, default: null },
     pagado: { type: Boolean, default: false },
-    estado: { type: String, enum: ["activa", "retirada"], default: "activa" },
+    /** pendiente: ha pedido plaza y espera a que quien organiza la acepte */
+    estado: { type: String, enum: ["activa", "retirada", "pendiente"], default: "activa" },
     puestoFinal: { type: Number, default: null },
   },
   { timestamps: true }
@@ -143,6 +169,8 @@ const PartidoSchema = new Schema(
     clave: { type: String, required: true },
     fase: { type: String, enum: ["grupos", "cuadro"], required: true },
     grupo: { type: Number },
+    /** Solo con doble eliminación */
+    cuadro: { type: String, enum: ["ganadores", "perdedores", "final"] },
     ronda: { type: Number, required: true },
     posicion: { type: Number, required: true },
     parejaA: { type: ObjectId, ref: "ParejaTorneo", default: null },

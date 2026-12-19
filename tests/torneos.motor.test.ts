@@ -1,4 +1,4 @@
-import { aplicarResultado, formatoDePartido, generarCuadro, noPresentado, ordenarClasificados, retirarPareja } from "@/modules/Torneos/motor/cuadro";
+import { aplicarResultado, formatoDePartido, generarCuadro, generarCuadroDoble, noPresentado, ordenarClasificados, retirarPareja } from "@/modules/Torneos/motor/cuadro";
 import { clasificarGrupo, generarGrupos } from "@/modules/Torneos/motor/grupos";
 import { asignarMesas } from "@/modules/Torneos/motor/mesas";
 import { Formato, Juego, Partido } from "@/modules/Torneos/motor/tipos";
@@ -533,5 +533,146 @@ describe("formatoDePartido", () => {
   it("los partidos de grupo usan el formato de grupos", () => {
     const { partidos } = generarGrupos(parejas(4), 1, azarFijo());
     expect(formatoDePartido(partidos[0], partidos, todos)).toEqual(grupos);
+  });
+});
+
+describe("generarCuadroDoble", () => {
+  const ids = (n: number, letra = "p") => Array.from({ length: n }, (_, i) => `${letra}${i + 1}`);
+  const de = (ps: Partido[], cuadro: Partido["cuadro"]) => ps.filter((p) => p.cuadro === cuadro);
+
+  /** Juega todo con ganadores al azar y devuelve los partidos jugados, en orden */
+  const jugarAlAzar = (inicial: Partido[], azar: () => number) => {
+    let ps = inicial;
+    const jugados: Partido[] = [];
+    for (;;) {
+      const p = ps.find((x) => x.estado !== "finalizado" && x.parejaA && x.parejaB);
+      if (!p) break;
+      ps = aplicarResultado(ps, p.id, [azar() < 0.5 ? { a: 7, b: 0 } : { a: 0, b: 7 }], { golesPorJuego: 7, mejorDe: 1 }, 0);
+      jugados.push(ps.find((x) => x.id === p.id)!);
+    }
+    expect(ps.filter((p) => p.estado !== "finalizado")).toEqual([]);
+    return jugados;
+  };
+  const derrotas = (jugados: Partido[], pareja: string) =>
+    jugados.filter((p) => (p.parejaA === pareja || p.parejaB === pareja) && p.ganador !== pareja).length;
+
+  it("4 parejas: cuadro de ganadores, cuadro de perdedores y una final", () => {
+    const ps = generarCuadroDoble(ids(4));
+    expect(de(ps, "ganadores").map((p) => p.id)).toEqual(["c-r1-0", "c-r1-1", "c-r2-0"]);
+    expect(de(ps, "perdedores").map((p) => p.id)).toEqual(["p-r1-0", "p-r2-0"]);
+    expect(de(ps, "final").map((p) => p.id)).toEqual(["f"]);
+    const por = Object.fromEntries(ps.map((p) => [p.id, p]));
+    // Quien pierde en ganadores baja al cuadro de perdedores
+    expect(por["c-r1-0"].siguientePerdedor).toEqual({ partido: "p-r1-0", lado: "A" });
+    expect(por["c-r1-1"].siguientePerdedor).toEqual({ partido: "p-r1-0", lado: "B" });
+    expect(por["c-r2-0"].siguientePerdedor).toEqual({ partido: "p-r2-0", lado: "B" });
+    // A la final llegan la campeona de cada cuadro
+    expect(por["c-r2-0"].siguienteGanador).toEqual({ partido: "f", lado: "A" });
+    expect(por["p-r2-0"].siguienteGanador).toEqual({ partido: "f", lado: "B" });
+    expect(por["f"].siguienteGanador).toBeUndefined();
+  });
+
+  it.each(Array.from({ length: 31 }, (_, i) => i + 2))(
+    "%i parejas: 2n-2 partidos, y solo queda fuera quien pierde dos",
+    (n) => {
+      const jugados = jugarAlAzar(generarCuadroDoble(ids(n)), azarFijo(n));
+      expect(jugados).toHaveLength(2 * n - 2);
+      const final = jugados.at(-1)!;
+      expect(final.id).toBe("f");
+      expect(derrotas(jugados, final.ganador!)).toBeLessThanOrEqual(1);
+      for (const id of ids(n)) {
+        if (id !== final.parejaA && id !== final.parejaB) expect(derrotas(jugados, id)).toBe(2);
+      }
+    }
+  );
+
+  it("no hay partidos fantasma: todos los del cuadro de perdedores se juegan", () => {
+    for (const n of [3, 5, 6, 7, 9, 11, 13, 21]) {
+      const ps = generarCuadroDoble(ids(n));
+      const jugados = jugarAlAzar(ps, azarFijo(n)).map((p) => p.id);
+      expect(de(ps, "perdedores").map((p) => p.id).filter((id) => !jugados.includes(id))).toEqual([]);
+    }
+  });
+
+  it.each([8, 16, 32])("%i parejas: nadie repite rival en las dos primeras rondas de perdedores", (n) => {
+    for (let semilla = 1; semilla <= 20; semilla++) {
+      const jugados = jugarAlAzar(generarCuadroDoble(ids(n)), azarFijo(semilla));
+      const cruce = (p: Partido) => [p.parejaA, p.parejaB].sort().join("-");
+      for (const p of jugados.filter((x) => x.cuadro === "perdedores" && x.ronda <= 2)) {
+        expect(jugados.filter((x) => cruce(x) === cruce(p))).toHaveLength(1);
+      }
+    }
+  });
+
+  it("la final va después de todo lo demás", () => {
+    const ps = generarCuadroDoble(ids(16));
+    const final = ps.find((p) => p.id === "f")!;
+    expect(final.ronda).toBeGreaterThan(Math.max(...ps.filter((p) => p !== final).map((p) => p.ronda)));
+  });
+
+  it("una retirada no atasca el cuadro", () => {
+    const ps = retirarPareja(generarCuadroDoble(ids(8)), "p3", 0);
+    const jugados = jugarAlAzar(ps, azarFijo(3));
+    expect(jugados.at(-1)!.id).toBe("f");
+    expect(jugados.some((p) => p.parejaA === "p3" || p.parejaB === "p3")).toBe(false);
+  });
+
+  describe("con repesca: las no clasificadas entran por el cuadro de perdedores", () => {
+    it("juegan entre ellas antes de cruzarse con las que bajan de ganadores", () => {
+      const ps = generarCuadroDoble(ids(4), { repesca: ids(4, "r") });
+      const primera = de(ps, "perdedores").filter((p) => p.ronda === 1);
+      // Las mejores de la repesca van por lados opuestos
+      expect(primera.map((p) => [p.parejaA, p.parejaB])).toEqual([["r1", "r4"], ["r2", "r3"]]);
+      expect(de(ps, "ganadores").flatMap((p) => [p.parejaA, p.parejaB])).not.toContain("r1");
+    });
+
+    it.each([
+      [2, 1], [2, 2], [4, 1], [4, 3], [4, 4], [4, 8], [6, 5], [8, 8], [8, 13], [16, 16], [16, 48],
+    ])("%i clasificadas y %i de repesca: una sola derrota deja fuera a las de repesca", (q, r) => {
+      const jugados = jugarAlAzar(generarCuadroDoble(ids(q), { repesca: ids(r, "r") }), azarFijo(q + r));
+      expect(jugados).toHaveLength(2 * q + r - 2);
+      const final = jugados.at(-1)!;
+      expect(final.id).toBe("f");
+      for (const id of ids(r, "r")) {
+        if (id !== final.ganador) expect(derrotas(jugados, id)).toBe(1);
+      }
+      for (const id of ids(q)) {
+        if (id !== final.parejaA && id !== final.parejaB) expect(derrotas(jugados, id)).toBe(2);
+      }
+    });
+  });
+});
+
+describe("formatoDePartido con doble eliminación", () => {
+  const f = {
+    cuadro: { golesPorJuego: 7, mejorDe: 1 as const },
+    semifinal: { golesPorJuego: 7, mejorDe: 3 as const },
+    final: { golesPorJuego: 10, mejorDe: 5 as const },
+  };
+  const ps = generarCuadroDoble(Array.from({ length: 8 }, (_, i) => `p${i + 1}`));
+  const formato = (id: string) => formatoDePartido(ps.find((p) => p.id === id)!, ps, f);
+
+  it("la gran final se juega con el formato de la final", () => {
+    expect(formato("f")).toEqual(f.final);
+  });
+  it("las finales de cada cuadro se juegan como semifinales", () => {
+    expect(formato("c-r3-0")).toEqual(f.semifinal);
+    expect(formato("p-r4-0")).toEqual(f.semifinal);
+  });
+  it("el resto, con el formato del cuadro", () => {
+    expect(formato("c-r2-0")).toEqual(f.cuadro);
+    expect(formato("p-r1-0")).toEqual(f.cuadro);
+    expect(formato("p-r3-0")).toEqual(f.cuadro);
+  });
+});
+
+describe("pasosDe con doble eliminación", () => {
+  it("quien espera en perdedores sabe de qué partido de ganadores baja su rival", async () => {
+    const { pasosDe } = await import("@/modules/Torneos/motor/pasos");
+    const f1: Formato = { golesPorJuego: 7, mejorDe: 1 };
+    let ps = generarCuadroDoble(["p1", "p2", "p3", "p4"]);
+    ps = aplicarResultado(ps, "c-r1-0", [{ a: 7, b: 0 }], f1, 0);
+    // p4 perdió y espera en perdedores a quien pierda el p2-p3
+    expect(pasosDe(ps, "p4")).toEqual([{ tipo: "espera", motivo: "rival", partido: "p-r1-0", entre: ["p2", "p3"] }]);
   });
 });
