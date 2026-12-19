@@ -6,6 +6,7 @@
  *   JWT_SECRET=demo MAPS_API_KEY=x GOOGLE_CLIENT_ID=x npx tsx src/scripts/demoTorneos.ts   (puerto 4010)
  */
 import { app } from "@/index";
+import { bucket } from "@/infra/gcp_storage.service";
 import { ParejaTorneoModel } from "@/modules/Torneos/torneo.models";
 import { TorneoService } from "@/modules/Torneos/torneo.service";
 import { UserDoc, UserModel } from "@/modules/User/user.model";
@@ -61,6 +62,25 @@ const jugar = async (orga: UserDoc, torneo: Torneo, n: number, juegos: { a: numb
   }
   return t;
 };
+
+/**
+ * La demo no tiene credenciales de Google Cloud: las fotos se guardan en memoria y su "dirección
+ * firmada" es la propia imagen (data:), que la web pinta sin tener que pedirla a ningún sitio.
+ */
+const fotos = new Map<string, { datos: Buffer; tipo: string }>();
+bucket.file = ((ruta: string) => ({
+  save: async (datos: Buffer, { contentType }: { contentType?: string } = {}) => {
+    fotos.set(ruta, { datos, tipo: contentType ?? "image/jpeg" });
+  },
+  delete: async () => {
+    fotos.delete(ruta);
+  },
+  getSignedUrl: async () => {
+    const foto = fotos.get(ruta);
+    if (!foto) throw new Error(`La demo no tiene la foto ${ruta}`);
+    return [`data:${foto.tipo};base64,${foto.datos.toString("base64")}`];
+  },
+})) as unknown as typeof bucket.file;
 
 (async () => {
   const mongo = await MongoMemoryServer.create();
