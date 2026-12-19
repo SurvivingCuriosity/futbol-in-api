@@ -16,7 +16,7 @@ export type ResultadoWeb = { endpoint: string; ok: boolean; caducada: boolean; e
 const config = () => {
   const { VAPID_PUBLIC_KEY: publica, VAPID_PRIVATE_KEY: privada } = process.env;
   if (!publica || !privada) return null;
-  return { publica, privada, contacto: process.env.VAPID_SUBJECT ?? "mailto:hola@futbolin.app" };
+  return { publica, privada, contacto: process.env.VAPID_SUBJECT ?? `mailto:${process.env.FROM_EMAIL}` };
 };
 
 /** La clave pública que necesita el navegador para suscribirse, o null si la web push está apagada */
