@@ -1044,6 +1044,13 @@ describe("GET /torneos/avisos", () => {
     expect((await api().get(`/torneos/${id}`)).status).toBe(200);
   });
 
+  it("entre sus torneos, se distingue en cuáles está apuntado de los que solo organiza", async () => {
+    const { orga, ana, id } = await empezado();
+    const mios = async (de: Jugador) => (await api().get("/torneos/mios").set(bearer(de.token))).body.data;
+    expect(await mios(ana)).toMatchObject([{ id, apuntado: true }]);
+    expect(await mios(orga)).toMatchObject([{ id, apuntado: false }]);
+  });
+
   it("a quien tiene un partido llamado le dice en qué mesa y contra quién", async () => {
     const { id, ana, partido } = await empezado();
     expect(await avisos(ana)).toEqual([

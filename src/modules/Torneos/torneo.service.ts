@@ -694,7 +694,13 @@ const mios = async (user: UserDoc) => {
   })
     .sort({ fecha: -1 })
     .limit(100);
-  return Promise.all(torneos.map(resumenDTO));
+  // Organizar o arbitrar no es jugar: inicio solo anuncia los torneos en los que tiene pareja en pie
+  const apuntado = (
+    await ParejaTorneoModel.distinct("torneoId", { "jugadores.userId": user._id, estado: "activa" })
+  ).map(String);
+  return Promise.all(
+    torneos.map(async (t) => ({ ...(await resumenDTO(t)), apuntado: apuntado.includes(String(t._id)) }))
+  );
 };
 
 const RADIO_TIERRA_KM = 6378.1;

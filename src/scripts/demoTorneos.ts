@@ -6,6 +6,7 @@
  *   JWT_SECRET=demo MAPS_API_KEY=x GOOGLE_CLIENT_ID=x npx tsx src/scripts/demoTorneos.ts   (puerto 4010)
  */
 import { app } from "@/index";
+import { ParejaTorneoModel } from "@/modules/Torneos/torneo.models";
 import { TorneoService } from "@/modules/Torneos/torneo.service";
 import { UserDoc, UserModel } from "@/modules/User/user.model";
 import { FutbolinModel } from "@/modules/Futbolines/futbolin.model";
@@ -68,6 +69,7 @@ const jugar = async (orga: UserDoc, torneo: Torneo, n: number, juegos: { a: numb
   const orga = (await UserModel.create({
     email: "demo@example.com",
     name: "demo",
+    nombre: "Demo",
     // Para entrar por el formulario de la web: demo@example.com / demo1234
     password: await bcrypt.hash("demo1234", 4),
     provider: Object.values(AuthProvider)[0],
@@ -93,6 +95,38 @@ const jugar = async (orga: UserDoc, torneo: Torneo, n: number, juegos: { a: numb
       addedByUserId: orga._id,
     }))
   );
+
+  // Más gente en el ranking: once cuentas con de 14 a 4 futbolines añadidos, repartidos por España
+  const gente = ["lucia", "marcos", "noelia", "ivan", "carla", "sergio", "paula", "dani", "irene", "ruben", "alba"];
+  const ciudades = [
+    ["Madrid, Madrid", -3.703, 40.417], ["Sevilla, Sevilla", -5.984, 37.389], ["Valencia, Valencia", -0.376, 39.47],
+    ["Bilbao, Bizkaia", -2.935, 43.263], ["Zaragoza, Zaragoza", -0.889, 41.649], ["Oviedo, Asturias", -5.845, 43.361],
+  ] as const;
+  for (const [i, name] of gente.entries()) {
+    const cuenta = await UserModel.create({
+      email: `${name}@example.com`,
+      name,
+      provider: Object.values(AuthProvider)[0],
+      status: UserStatus.DONE,
+    });
+    await FutbolinModel.create(
+      Array.from({ length: 14 - i }, (_, n) => {
+        const [ciudad, lng, lat] = ciudades[(i + n) % ciudades.length];
+        return {
+          nombre: `Bar ${name} ${n + 1}`,
+          direccion: `Calle ${n + 1}`,
+          ciudad,
+          googlePlaceId: `demo-${name}-${n}`,
+          // Un poco separados entre sí para que no caigan en el mismo punto del mapa
+          location: { type: "Point", coordinates: [lng + n * 0.004, lat + i * 0.004] },
+          tipoLugar: Object.values(TipoLugar)[0],
+          tipoFutbolin: Object.values(TipoFutbolin)[n % 3],
+          distribucion: Object.values(DistribucionFutbolin)[0],
+          addedByUserId: cuenta._id,
+        };
+      })
+    );
+  }
 
   const directo = await jugar(
     orga,
@@ -123,6 +157,11 @@ const jugar = async (orga: UserDoc, torneo: Torneo, n: number, juegos: { a: numb
     3,
     [{ a: 7, b: 2 }, { a: 5, b: 7 }, { a: 7, b: 6 }]
   );
+
+  // La cuenta de demostración juega en dos de los tres (en el otro solo organiza): así inicio enseña sus torneos en curso
+  for (const t of [grupos, grande]) {
+    await ParejaTorneoModel.updateOne({ torneoId: t.id, estado: "activa" }, { $set: { "jugadores.0.userId": orga._id } });
+  }
 
   // Sesión de la cuenta de demostración, para entrar en la web sin pasar por el login
   if (process.env.DEMO_TOKEN_FILE) {
