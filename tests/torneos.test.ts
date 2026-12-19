@@ -1019,6 +1019,29 @@ describe("GET /torneos/avisos", () => {
     return { orga, id, ana: uno.uno, pablo: uno.dos, marta: dos.uno, partido: t.partidos[0], t, push };
   };
 
+  it("un torneo dejado a medias deja de avisar y de salir en la lista; con actividad reciente sigue vivo", async () => {
+    const { id, ana } = await empezado();
+    const dias = (n: number) => new Date(Date.now() - n * 24 * 60 * 60 * 1000);
+    const enLista = async () => (await api().get("/torneos")).body.data.map((t: any) => t.id);
+    // timestamps: false para poder fijar a mano cuándo fue el último cambio
+    const fijar = (fecha: Date, updatedAt: Date) => TorneoModel.updateOne({ _id: id }, { $set: { fecha, updatedAt } }, { timestamps: false });
+
+    // Empezó hace un mes y alguien metió un resultado ayer: una liguilla que sigue
+    await fijar(dias(30), dias(1));
+    expect((await api().get("/torneos/mios").set(bearer(ana.token))).body.data).toMatchObject([{ id, abandonado: false }]);
+    expect(await avisos(ana)).toHaveLength(1);
+    expect(await enLista()).toEqual([id]);
+
+    // Empezó hace un mes y nadie lo toca desde hace tres semanas: abandonado
+    await fijar(dias(30), dias(21));
+    expect(await avisos(ana)).toEqual([]);
+    expect(await enLista()).toEqual([]);
+
+    // Sigue existiendo: quien lo juega lo tiene entre los suyos y se puede abrir
+    expect((await api().get("/torneos/mios").set(bearer(ana.token))).body.data).toMatchObject([{ id, abandonado: true }]);
+    expect((await api().get(`/torneos/${id}`)).status).toBe(200);
+  });
+
   it("a quien tiene un partido llamado le dice en qué mesa y contra quién", async () => {
     const { id, ana, partido } = await empezado();
     expect(await avisos(ana)).toEqual([

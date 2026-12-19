@@ -20,6 +20,12 @@ export const TORNEOS = {
   BAR: { MAX_PAREJAS: 32, MAX_COLABORADORES: 1 },
   /** Minutos que tiene la pareja rival para confirmar o rechazar un resultado */
   PLAZO_CONFIRMACION_MIN: 5,
+  /**
+   * Un torneo sin terminar deja de enseñarse (lista pública y avisos de inicio) cuando su fecha
+   * pasó hace más de DIAS_TRAS_FECHA y además lleva DIAS_SIN_ACTIVIDAD sin ningún cambio.
+   * La actividad mantiene a la vista las liguillas que duran semanas.
+   */
+  CADUCIDAD: { DIAS_TRAS_FECHA: 2, DIAS_SIN_ACTIVIDAD: 14 },
   /** Tiempo máximo que una operación reserva el torneo para sí */
   BLOQUEO_MS: 10_000,
 } as const;

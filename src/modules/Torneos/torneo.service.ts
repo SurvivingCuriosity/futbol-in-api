@@ -335,12 +335,33 @@ const parejaDTO = async (p: ParejaDoc, organiza: boolean) => ({
   ...(organiza && { pagado: p.pagado }),
 });
 
+const DIA_MS = 24 * 60 * 60 * 1000;
+const limitesVida = (ahora = Date.now()) => ({
+  fecha: new Date(ahora - TORNEOS.CADUCIDAD.DIAS_TRAS_FECHA * DIA_MS),
+  cambio: new Date(ahora - TORNEOS.CADUCIDAD.DIAS_SIN_ACTIVIDAD * DIA_MS),
+});
+/**
+ * Torneos que siguen vivos: con la fecha reciente o con algún cambio reciente. Los que nadie
+ * terminó (se sortearon y se dejaron a medias) caducan solos en vez de quedarse para siempre.
+ */
+const vivo = () => {
+  const { fecha, cambio } = limitesVida();
+  return { $or: [{ fecha: { $gte: fecha } }, { updatedAt: { $gte: cambio } }] };
+};
+/** Lo mismo que `vivo`, sobre un torneo ya leído */
+const abandonado = (t: TorneoDoc) => {
+  const { fecha, cambio } = limitesVida();
+  return t.estado !== "finalizado" && t.fecha < fecha && (t.get("updatedAt") as Date) < cambio;
+};
+
 const resumenDTO = async (t: TorneoDoc) => ({
   id: String(t._id),
   tipo: t.tipo,
   nombre: t.nombre,
   fecha: t.fecha,
   estado: t.estado,
+  /** Sin terminar y sin movimiento desde hace semanas: ya no se anuncia como torneo en juego */
+  abandonado: abandonado(t),
   visibilidad: t.visibilidad,
   cartelUrl: await getAvatarUrl(t.cartel),
   spot: t.spotId ? { id: String(t.spotId), nombre: t.spot?.nombre, ciudad: t.spot?.ciudad } : null,
@@ -590,7 +611,7 @@ const avisosDe = (
 /** Los avisos de un jugador en todos los torneos que está jugando */
 const avisos = async (user: UserDoc) => {
   const mias = await ParejaTorneoModel.find({ "jugadores.userId": user._id, estado: "activa" });
-  const torneos = await TorneoModel.find({ _id: { $in: mias.map((p) => p.torneoId) }, estado: "en_curso" });
+  const torneos = await TorneoModel.find({ _id: { $in: mias.map((p) => p.torneoId) }, estado: "en_curso", ...vivo() });
   const porTorneo = await Promise.all(
     torneos.map(async (t) => {
       const mia = mias.find((p) => igual(p.torneoId, t._id))!;
@@ -678,9 +699,12 @@ const publicos = async ({ spotId, lat, lng, radioKm, q }: ListarQuery = {}) => {
     ...(radioKm && {
       location: { $geoWithin: { $centerSphere: [[lng, lat], radioKm / RADIO_TIERRA_KM] } },
     }),
-    ...(texto && {
-      $or: ["nombre", "spot.nombre", "spot.ciudad", "lugar.nombre", "lugar.direccion"].map((campo) => ({ [campo]: texto })),
-    }),
+    $and: [
+      vivo(),
+      ...(texto
+        ? [{ $or: ["nombre", "spot.nombre", "spot.ciudad", "lugar.nombre", "lugar.direccion"].map((campo) => ({ [campo]: texto })) }]
+        : []),
+    ],
   })
     .sort({ fecha: 1 })
     .limit(50);
