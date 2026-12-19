@@ -1,4 +1,5 @@
 import { PushMessage, PushSender } from "@/infra/push.service";
+import { WebPushSender } from "@/infra/webpush.service";
 import { DispositivoService } from "@/modules/Dispositivos/dispositivo.service";
 import {
   CanalAndroid,
@@ -68,11 +69,44 @@ const buildMessage = (
 };
 
 /**
- * Envía una notificación a todos los dispositivos de los usuarios indicados.
+ * La pantalla de la web a la que lleva el aviso, o null si la web no tiene esa pantalla
+ * (las partidas solo existen en la app): esos avisos no se mandan a los navegadores.
+ */
+const rutaWeb = (n: Notificacion) => {
+  if ("torneoId" in n) return `/app/torneos/${n.torneoId}`;
+  if ("equipoId" in n) return "/app/equipos";
+  return null;
+};
+
+/** El mismo aviso, a los navegadores de esos usuarios. Devuelve cuántos lo aceptaron. */
+const enviarWeb = async (userIds: (string | Types.ObjectId)[], n: Notificacion) => {
+  const url = rutaWeb(n);
+  if (!url || !WebPushSender.clavePublica()) return 0;
+  const suscripciones = await DispositivoService.findWebByUsers(userIds);
+  if (suscripciones.length === 0) return 0;
+  const results = await WebPushSender.send(suscripciones, { title: n.title, body: n.body, url, tag: destinoDe(n).hilo });
+  await DispositivoService.deleteWebByEndpoints(results.filter((r) => r.caducada).map((r) => r.endpoint));
+  for (const r of results) {
+    if (!r.ok && !r.caducada) console.error(`[push web] ${n.tipo} no enviado: ${r.error}`);
+  }
+  return results.filter((r) => r.ok).length;
+};
+
+/**
+ * Envía una notificación a todos los dispositivos (móviles y navegadores) de los usuarios indicados.
  * Devuelve cuántos dispositivos la aceptaron. Da de baja los dispositivos que
  * el servicio de envío indica que ya no existen.
  */
 const enviar = async (
+  userIds: (string | Types.ObjectId)[],
+  notificacion: Notificacion
+): Promise<number> => {
+  const [moviles, web] = await Promise.all([enviarMoviles(userIds, notificacion), enviarWeb(userIds, notificacion)]);
+  return moviles + web;
+};
+
+/** A las apps. Da de baja los dispositivos que el servicio de envío indica que ya no existen. */
+const enviarMoviles = async (
   userIds: (string | Types.ObjectId)[],
   notificacion: Notificacion
 ): Promise<number> => {

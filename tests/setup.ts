@@ -18,6 +18,16 @@ vi.mock("@/infra/push.service", () => ({
   },
 }));
 
+// Lo mismo para los avisos a navegadores
+vi.mock("@/infra/webpush.service", () => ({
+  WebPushSender: {
+    clavePublica: vi.fn(() => "clave-publica-de-prueba"),
+    send: vi.fn(async (suscripciones: { endpoint: string }[]) =>
+      suscripciones.map((s) => ({ endpoint: s.endpoint, ok: true, caducada: false }))
+    ),
+  },
+}));
+
 let mongo: MongoMemoryServer;
 
 beforeAll(async () => {

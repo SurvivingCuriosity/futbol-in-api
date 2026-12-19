@@ -15,6 +15,7 @@ import { AuthProvider, DistribucionFutbolin, TipoFutbolin, TipoLugar, UserStatus
 import { MongoMemoryServer } from "mongodb-memory-server";
 import bcrypt from "bcrypt";
 import mongoose from "mongoose";
+import { generateVAPIDKeys } from "web-push";
 import { writeFileSync } from "node:fs";
 import { signToken } from "@/utils/jwt";
 
@@ -62,6 +63,14 @@ const jugar = async (orga: UserDoc, torneo: Torneo, n: number, juegos: { a: numb
   }
   return t;
 };
+
+// Avisos a navegadores: la demo se da sus propias claves si no se le pasan. Cambian en cada
+// arranque; la web lo nota al abrirse y rehace la suscripción.
+if (!process.env.VAPID_PUBLIC_KEY) {
+  const claves = generateVAPIDKeys();
+  process.env.VAPID_PUBLIC_KEY = claves.publicKey;
+  process.env.VAPID_PRIVATE_KEY = claves.privateKey;
+}
 
 /**
  * La demo no tiene credenciales de Google Cloud: las fotos se guardan en memoria y su "dirección

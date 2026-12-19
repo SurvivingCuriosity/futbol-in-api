@@ -1,7 +1,8 @@
 import { PlataformaDispositivo } from "futbol-in-core/enum";
 import { RegistrarDispositivoBody } from "futbol-in-core/schemas";
 import { Types } from "mongoose";
-import { DispositivoModel } from "./dispositivo.model";
+import { SuscripcionPush } from "@/infra/webpush.service";
+import { DispositivoModel, SuscripcionWebModel } from "./dispositivo.model";
 
 /**
  * Registra o actualiza un dispositivo. La clave es el token: si otra cuenta
@@ -34,7 +35,35 @@ const deleteByTokens = async (tokens: string[]) => {
 };
 
 const deleteByUser = async (userId: string) => {
-  await DispositivoModel.deleteMany({ userId });
+  await Promise.all([DispositivoModel.deleteMany({ userId }), SuscripcionWebModel.deleteMany({ userId })]);
+};
+
+/**
+ * Lo mismo que `registrar`, para un navegador: la clave es su `endpoint`, y si otra cuenta
+ * entra en ese navegador la suscripción pasa a ser suya.
+ */
+const registrarWeb = async (userId: string, s: SuscripcionPush) => {
+  await SuscripcionWebModel.updateOne(
+    { endpoint: s.endpoint },
+    { $set: { userId: new Types.ObjectId(userId), keys: s.keys, lastSeenAt: new Date() } },
+    { upsert: true }
+  );
+};
+
+/** Al desactivar los avisos o cerrar sesión. Solo borra la suscripción si es de quien lo pide. */
+const eliminarWeb = async (userId: string, endpoint: string) => {
+  await SuscripcionWebModel.deleteOne({ endpoint, userId });
+};
+
+const deleteWebByEndpoints = async (endpoints: string[]) => {
+  if (endpoints.length === 0) return;
+  await SuscripcionWebModel.deleteMany({ endpoint: { $in: endpoints } });
+};
+
+const findWebByUsers = async (userIds: (string | Types.ObjectId)[]): Promise<SuscripcionPush[]> => {
+  if (userIds.length === 0) return [];
+  const docs = await SuscripcionWebModel.find({ userId: { $in: userIds } }, { endpoint: 1, keys: 1 }).lean();
+  return docs.map((d) => ({ endpoint: d.endpoint, keys: { p256dh: d.keys!.p256dh, auth: d.keys!.auth } }));
 };
 
 /** Tokens de un conjunto de usuarios, con su dueño */
@@ -57,4 +86,8 @@ export const DispositivoService = {
   deleteByTokens,
   deleteByUser,
   findTokensByUsers,
+  registrarWeb,
+  eliminarWeb,
+  deleteWebByEndpoints,
+  findWebByUsers,
 };

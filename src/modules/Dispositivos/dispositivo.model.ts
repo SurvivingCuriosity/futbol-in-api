@@ -21,6 +21,24 @@ const DispositivoSchema = new Schema(
 DispositivoSchema.index({ token: 1 }, { unique: true });
 DispositivoSchema.index({ userId: 1 });
 
+/** Un navegador en el que alguien ha activado las notificaciones de la web */
+const SuscripcionWebSchema = new Schema(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    /** Dirección del servicio de envío del navegador. Identifica un navegador en un dispositivo. */
+    endpoint: { type: String, required: true },
+    keys: {
+      p256dh: { type: String, required: true },
+      auth: { type: String, required: true },
+    },
+    lastSeenAt: { type: Date, required: true },
+  },
+  { timestamps: true }
+);
+SuscripcionWebSchema.index({ endpoint: 1 }, { unique: true });
+SuscripcionWebSchema.index({ userId: 1 });
+export const SuscripcionWebModel = model("SuscripcionWeb", SuscripcionWebSchema);
+
 export type Dispositivo = InferSchemaType<typeof DispositivoSchema>;
 export type DispositivoDoc = HydratedDocument<Dispositivo>;
 export const DispositivoModel = model<DispositivoDoc>(
