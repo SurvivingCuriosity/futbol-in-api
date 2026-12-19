@@ -1,5 +1,7 @@
 import { verifyGoogleIdToken } from "@/infra/oidc.service";
-import { ParejaTorneoModel, PartidoTorneoModel, TorneoModel } from "@/modules/Torneos/torneo.models";
+import { TorneoNotifier } from "@/modules/Notificaciones/torneo.notifier";
+import { ParejaTorneoModel, PartidoTorneoModel, TorneoEventoModel, TorneoModel } from "@/modules/Torneos/torneo.models";
+import { TorneoService } from "@/modules/Torneos/torneo.service";
 import { Types } from "mongoose";
 import { UserModel } from "@/modules/User/user.model";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1568,6 +1570,25 @@ describe("varias formas de apuntarse a la vez", () => {
     expect(t.codigoInscripcion).toEqual(expect.any(String));
   });
 
+  it("tras cinco claves equivocadas esa cuenta tiene que esperar, aunque acierte; a las demás no les afecta", async () => {
+    const { id, apuntar } = await con(["contrasena"]);
+    for (let i = 0; i < 5; i++) expect((await apuntar({ password: `mala${i}` })).status).toBe(403);
+    expect((await apuntar({ password: "futbolin" })).status).toBe(429);
+
+    const otro = await equipo("marta", "luis");
+    const res = await post(otro.uno, `/torneos/${id}/parejas`, { equipoId: otro.equipoId, password: "futbolin" });
+    expect(res.body.data.estado).toBe("activa");
+  });
+
+  it("acertar no gasta intentos", async () => {
+    const { id, orga, apuntar } = await con(["contrasena"]);
+    for (let i = 0; i < 7; i++) {
+      const bien = await apuntar({ password: "futbolin" });
+      expect(bien.body.data.estado).toBe("activa");
+      await api().delete(`/torneos/${id}/parejas/${bien.body.data.id}`).set(bearer(orga.token));
+    }
+  });
+
   it("libre y «las apunto yo» van solas; sin ninguna forma o repetidas no vale", async () => {
     const orga = await organizador();
     for (const modos of [["libre", "qr"], ["manual", "aprobacion"], [], ["qr", "qr"]]) {
@@ -1812,5 +1833,94 @@ describe("doble eliminación", () => {
   it("la repesca solo existe con grupos y doble eliminación", async () => {
     const { orga, id } = await torneoManual(0, { categoria: { formato: "eliminatoria", formatoCuadro: SIETE, repesca: true } });
     expect((await ver(orga, id)).categorias[0].repesca).toBe(false);
+  });
+});
+
+describe("reserva del torneo", () => {
+  it("si la reserva caduca y la toma otra operación, la primera ni guarda ni se la quita", async () => {
+    const orga = await organizador();
+    const id = (await crearTorneo(orga)).body.data.id as string;
+    const crear = TorneoEventoModel.create.bind(TorneoEventoModel) as (...a: unknown[]) => Promise<unknown>;
+    // A mitad de la operación, la reserva pasa a ser de otra
+    vi.spyOn(TorneoEventoModel, "create").mockImplementationOnce((async (...a: unknown[]) => {
+      await TorneoModel.updateOne({ _id: id }, { $set: { bloqueoDe: "otra" } });
+      return crear(...a);
+    }) as never);
+
+    const res = await api().patch(`/torneos/${id}`).set(bearer(orga.token)).send({ nombre: "Otro nombre" });
+    expect([res.status, res.body.error.code]).toEqual([503, "TORNEO_OCUPADO"]);
+    expect(await TorneoModel.findById(id).lean()).toMatchObject({ nombre: BASE.nombre, bloqueoDe: "otra" });
+  });
+
+  it("los avisos al móvil salen con el torneo ya suelto", async () => {
+    const { orga, id } = await torneoManual(4);
+    let reservaAlAvisar: unknown = "no avisó";
+    const espia = vi.spyOn(TorneoNotifier, "teToca").mockImplementation(async () => {
+      reservaAlAvisar = (await TorneoModel.findById(id).lean())!.bloqueoHasta;
+    });
+    await post(orga, `/torneos/${id}/sortear`);
+    espia.mockRestore();
+    expect(reservaAlAvisar).toBeNull();
+  });
+});
+
+describe("cuentas que se van", () => {
+  it("al borrar su cuenta quien organiza, sus torneos sin terminar se cancelan: ni se anuncian ni se juegan", async () => {
+    const { orga, id } = await torneoManual(4);
+    const t = (await post(orga, `/torneos/${id}/sortear`)).body.data;
+    const otro = await createPlayer("otro");
+    expect((await api().delete("/user/eliminar").set(bearer(orga.token))).status).toBe(200);
+
+    expect((await ver(otro, id)).estado).toBe("cancelado");
+    expect((await api().get("/torneos")).body.data).toEqual([]);
+    const res = await post(otro, `/torneos/${id}/partidos/${t.partidos[0].id}/resultado`, { juegos: GANA_A });
+    expect([res.status, res.body.error.code]).toEqual([409, "TORNEO_CANCELADO"]);
+  });
+
+  it("los que ya terminó se quedan como estaban", async () => {
+    const { orga, id } = await torneoManual(2);
+    const t = (await post(orga, `/torneos/${id}/sortear`)).body.data;
+    await post(orga, `/torneos/${id}/partidos/${t.partidos[0].id}/resultado`, { juegos: GANA_A });
+    await TorneoService.retirarCuenta(new Types.ObjectId(orga.id));
+    expect((await TorneoModel.findById(id).lean())!.estado).toBe("finalizado");
+  });
+
+  /** ana-pablo apuntados a un torneo sin sortear y jugando otro contra marta-luis, donde ana además arbitra */
+  const apuntados = async () => {
+    const uno = await equipo("ana", "pablo");
+    const dos = await equipo("marta", "luis");
+    const sinSortear = (await crearTorneo(await organizador())).body.data.id as string;
+    const orga = await organizador("orga2");
+    const enJuego = (await crearTorneo(orga)).body.data.id as string;
+    await post(uno.uno, `/torneos/${sinSortear}/parejas`, { equipoId: uno.equipoId, password: "futbolin" });
+    await post(uno.uno, `/torneos/${enJuego}/parejas`, { equipoId: uno.equipoId, password: "futbolin" });
+    await post(dos.uno, `/torneos/${enJuego}/parejas`, { equipoId: dos.equipoId, password: "futbolin" });
+    await post(orga, `/torneos/${enJuego}/colaboradores`, { username: "ana", rol: "arbitro" });
+    await post(orga, `/torneos/${enJuego}/sortear`);
+    const pareja = async () => (await ParejaTorneoModel.findOne({ torneoId: enJuego, nombre: "ana-pablo" }).lean())!;
+    return { ana: uno.uno, marta: dos.uno, orga, sinSortear, enJuego, pareja };
+  };
+
+  it("al borrar su cuenta un jugador, su pareja sale de lo que no ha acabado, deja de colaborar y su nombre desaparece", async () => {
+    const { ana, marta, orga, sinSortear, enJuego, pareja } = await apuntados();
+    await api().delete("/user/eliminar").set(bearer(ana.token));
+
+    // Antes del sorteo la pareja se borra
+    expect((await ver(marta, sinSortear)).parejas).toEqual([]);
+    // Con el torneo en juego se retira, y su rival gana lo pendiente
+    const t = await ver(orga, enJuego);
+    const rival = t.parejas.find((p: any) => p.nombre === "marta-luis").id;
+    expect(t.partidos[0]).toMatchObject({ estado: "finalizado", ganador: rival });
+    expect(t.colaboradores).toEqual([]);
+    const { estado, jugadores } = await pareja();
+    expect(estado).toBe("retirada");
+    expect(jugadores.map((j) => [j.nombre, !!j.userId])).toEqual([["Cuenta eliminada", false], [expect.any(String), true]]);
+  });
+
+  it("al suspenderla pasa lo mismo, pero su nombre se conserva por si vuelve", async () => {
+    const { ana, pareja } = await apuntados();
+    const antes = (await pareja()).jugadores;
+    await TorneoService.retirarCuenta(new Types.ObjectId(ana.id));
+    expect(await pareja()).toMatchObject({ estado: "retirada", jugadores: antes });
   });
 });

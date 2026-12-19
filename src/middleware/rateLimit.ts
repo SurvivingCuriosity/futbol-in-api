@@ -39,5 +39,25 @@ export const globalLimiter = build(60 * 1000, 300, isPublicRead);
 /** 10 peticiones cada 15 minutos e IP para login, registro y códigos */
 export const authLimiter = build(15 * 60 * 1000, 10);
 
+/**
+ * 5 claves equivocadas (contraseña o código de un torneo) cada 15 minutos por cuenta y torneo:
+ * una contraseña corta no se saca probando. Los intentos que aciertan no cuentan.
+ * También en memoria y por instancia, como los demás.
+ */
+export const claveTorneoLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  keyGenerator: (req) => `${req.params.id}:${req.user?.id}`,
+  skipSuccessfulRequests: true,
+  // Clave equivocada: 403 al apuntarse, 404 con el código de una plaza
+  requestWasSuccessful: (_req, res) => ![403, 404].includes(res.statusCode),
+  handler: (_req, res) => {
+    const mensaje = "Demasiados intentos. Inténtalo de nuevo en unos minutos.";
+    res.status(429).json(fail(mensaje, mensaje, 429));
+  },
+});
+
 /** 30 peticiones por minuto e IP para el proxy de Google Maps (consume cuota de pago) */
 export const mapsLimiter = build(60 * 1000, 30);

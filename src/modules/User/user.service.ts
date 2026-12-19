@@ -1,3 +1,4 @@
+import { TorneoService } from "@/modules/Torneos/torneo.service";
 import { falloAlmacenamiento } from "@/utils/almacenamiento";
 import { AuthProvider, UserRole, UserStatus } from "futbol-in-core/enum";
 import { FutbolinService } from "./../Futbolines/futbolin.service";
@@ -303,6 +304,7 @@ const eliminarUsuario = async (userId: string) => {
     user.name ?? "El organizador"
   );
   await PartidaCleanup.removeFromJoined(userId);
+  await TorneoService.retirarCuenta(user._id, { borrada: true });
   await DispositivoService.deleteByUser(userId);
   await BloqueoModel.deleteMany({
     $or: [{ blockerId: user._id }, { blockedId: user._id }],

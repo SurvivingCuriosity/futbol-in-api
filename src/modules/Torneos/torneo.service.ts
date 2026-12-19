@@ -5,6 +5,7 @@ import { EquipoDoc, EquipoModel, EstadoEquipo } from "@/modules/Equipos/equipo.m
 import { FutbolinModel } from "@/modules/Futbolines/futbolin.model";
 import { USERNAME_COLLATION, UserDoc, UserModel } from "@/modules/User/user.model";
 import { ApiError, apiError } from "@/utils/ApiError";
+import { Error as MongooseError } from "mongoose";
 import { isElevatedRole } from "@/utils/authz";
 import bcrypt from "bcrypt";
 import { randomBytes, randomInt } from "node:crypto";
@@ -93,16 +94,28 @@ const gruposDe = (cat: Categoria) =>
  * porque la reserva vive en la base de datos y caduca sola.
  * Al terminar bien, guarda el torneo y sube su versión.
  */
+/** Torneos que aún se pueden jugar: ni terminados ni cancelados */
+const ABIERTOS = ["inscripcion", "en_curso"];
+const ocupado = () => apiError(503, "El torneo está ocupado, inténtalo de nuevo", "TORNEO_OCUPADO");
+
+/** Avisos al móvil que esperan a que se suelte el torneo: mandarlos no debe hacer esperar a los demás */
+const pendientes = new WeakMap<TorneoDoc, (() => Promise<unknown>)[]>();
+const luego = (torneo: TorneoDoc, aviso: () => Promise<unknown>) => {
+  const cola = pendientes.get(torneo);
+  return cola ? void cola.push(aviso) : aviso();
+};
+
 const conBloqueo = async (
   id: string,
   fn: (torneo: TorneoDoc) => Promise<void>
 ): Promise<TorneoDoc> => {
+  const mia = uuidv4();
   let torneo: TorneoDoc | null = null;
   for (let intento = 0; intento < 100 && !torneo; intento++) {
     const ahora = new Date();
     torneo = await TorneoModel.findOneAndUpdate(
       { _id: id, $or: [{ bloqueoHasta: null }, { bloqueoHasta: { $lt: ahora } }] },
-      { $set: { bloqueoHasta: new Date(ahora.getTime() + TORNEOS.BLOQUEO_MS) } },
+      { $set: { bloqueoHasta: new Date(ahora.getTime() + TORNEOS.BLOQUEO_MS), bloqueoDe: mia } },
       { new: true }
     );
     if (!torneo) {
@@ -110,20 +123,27 @@ const conBloqueo = async (
       await esperar(50);
     }
   }
-  if (!torneo) {
-    throw apiError(503, "El torneo está ocupado, inténtalo de nuevo", "TORNEO_OCUPADO");
-  }
+  if (!torneo) throw ocupado();
 
+  // Solo guarda y suelta quien sigue teniendo la reserva: si caducó y ya es de otra operación, no se le pisa
+  torneo.$where = { bloqueoDe: mia };
+  const avisos: (() => Promise<unknown>)[] = [];
+  pendientes.set(torneo, avisos);
   try {
+    if (torneo.estado === "cancelado") throw apiError(409, "Este torneo está cancelado", "TORNEO_CANCELADO");
     await fn(torneo);
     torneo.version += 1;
-    torneo.bloqueoHasta = null;
+    torneo.set({ bloqueoHasta: null, bloqueoDe: null });
     await torneo.save();
-    return torneo;
   } catch (err) {
-    await TorneoModel.updateOne({ _id: id }, { $set: { bloqueoHasta: null } });
-    throw err;
+    await TorneoModel.updateOne({ _id: id, bloqueoDe: mia }, { $set: { bloqueoHasta: null, bloqueoDe: null } });
+    throw err instanceof MongooseError.DocumentNotFoundError ? ocupado() : err;
+  } finally {
+    pendientes.delete(torneo);
+    torneo.$where = {};
   }
+  for (const aviso of avisos) await aviso();
+  return torneo;
 };
 
 /* ————— Puente con el motor ————— */
@@ -276,7 +296,7 @@ const llamarMesas = async (torneo: TorneoDoc, saltar?: string) => {
       despues: { mesa: p.mesa },
     }))
   );
-  await TorneoNotifier.teToca(torneo, llamados.map((p) => p.id));
+  await luego(torneo, () => TorneoNotifier.teToca(torneo, llamados.map((p) => p.id)));
 };
 
 /** Cierra las categorías cuyo cuadro ha terminado, reparte los puestos y llama a las mesas */
@@ -351,7 +371,7 @@ const vivo = () => {
 /** Lo mismo que `vivo`, sobre un torneo ya leído */
 const abandonado = (t: TorneoDoc) => {
   const { fecha, cambio } = limitesVida();
-  return t.estado !== "finalizado" && t.fecha < fecha && (t.get("updatedAt") as Date) < cambio;
+  return ABIERTOS.includes(t.estado) && t.fecha < fecha && (t.get("updatedAt") as Date) < cambio;
 };
 
 const resumenDTO = async (t: TorneoDoc) => ({
@@ -694,7 +714,7 @@ const publicos = async ({ spotId, lat, lng, radioKm, q }: ListarQuery = {}) => {
   const texto = q && buscable(q);
   const torneos = await TorneoModel.find({
     visibilidad: "publico",
-    estado: { $ne: "finalizado" },
+    estado: { $in: ABIERTOS },
     ...(spotId && { spotId }),
     ...(radioKm && {
       location: { $geoWithin: { $centerSphere: [[lng, lat], radioKm / RADIO_TIERRA_KM] } },
@@ -991,7 +1011,7 @@ const apuntarse = async (user: UserDoc, id: string, body: ApuntarseBody) => {
 
     pareja = await inscribirEquipo(t, cat, equipo, pide);
     await registrar(t, user, pide ? "pareja_solicitada" : "pareja_inscrita", { parejaId: pareja._id });
-    if (pide) await TorneoNotifier.solicitud(t, pareja);
+    if (pide) await luego(t, () => TorneoNotifier.solicitud(t, pareja));
   });
   return parejaDTO(pareja, false);
 };
@@ -1007,7 +1027,7 @@ const aceptarPareja = async (user: UserDoc, id: string, parejaId: string) => {
     pareja.estado = "activa";
     await pareja.save();
     await registrar(t, user, "pareja_aceptada", { parejaId });
-    await TorneoNotifier.aceptada(t, pareja);
+    await luego(t, () => TorneoNotifier.aceptada(t, pareja));
   });
   return detalleDTO(torneo, user);
 };
@@ -1120,30 +1140,68 @@ const ponerCabezas = async (user: UserDoc, id: string, { parejaIds, categoriaId 
   return detalleDTO(torneo, user);
 };
 
-/** Antes del sorteo la pareja se borra; después se retira y pierde lo pendiente */
+/** Antes del sorteo la pareja se borra; después se retira y pierde lo pendiente. No mira permisos. */
+const sacarPareja = async (t: TorneoDoc, pareja: ParejaDoc, actor: UserDoc | null) => {
+  const cat = categoriaDe(t, String(pareja.categoriaId));
+  const parejaId = String(pareja._id);
+  if (cat.fase === "inscripcion") {
+    await pareja.deleteOne();
+    await registrar(t, actor, "pareja_borrada", { parejaId, antes: { nombre: pareja.nombre } });
+    return;
+  }
+  if (pareja.estado === "retirada") return;
+  await mutar(t, cat, (ps) => retirarPareja(ps, parejaId, Date.now()));
+  pareja.estado = "retirada";
+  await pareja.save();
+  await registrar(t, actor, "pareja_retirada", { parejaId });
+  await trasCambio(t);
+};
+
 const quitarPareja = async (user: UserDoc, id: string, parejaId: string) => {
   const torneo = await conBloqueo(id, async (t) => {
     const pareja = await ParejaTorneoModel.findOne({ _id: parejaId, torneoId: t._id });
     if (!pareja) throw apiError(404, "Pareja no encontrada", "PAREJA_NO_ENCONTRADA");
-    const cat = categoriaDe(t, String(pareja.categoriaId));
     const esSuya = pareja.jugadores.some((j) => igual(j.userId, user._id));
-
-    if (cat.fase === "inscripcion") {
-      if (!esSuya) exigir(t, user, ORGANIZA);
-      await pareja.deleteOne();
-      await registrar(t, user, "pareja_borrada", { parejaId, antes: { nombre: pareja.nombre } });
-      return;
-    }
-
-    exigir(t, user, ORGANIZA);
-    if (pareja.estado === "retirada") return;
-    await mutar(t, cat, (ps) => retirarPareja(ps, parejaId, Date.now()));
-    pareja.estado = "retirada";
-    await pareja.save();
-    await registrar(t, user, "pareja_retirada", { parejaId });
-    await trasCambio(t);
+    // Antes del sorteo cada cual puede borrar la suya; después solo retira quien organiza
+    if (!esSuya || categoriaDe(t, String(pareja.categoriaId)).fase !== "inscripcion") exigir(t, user, ORGANIZA);
+    await sacarPareja(t, pareja, user);
   });
   return detalleDTO(torneo, user);
+};
+
+/**
+ * Una cuenta deja de poder participar (eliminada o suspendida): sus torneos sin terminar se
+ * cancelan, deja de colaborar en los ajenos y sus parejas salen de los que aún se juegan.
+ * Con `borrada`, además su nombre desaparece de los torneos que quedan como historial.
+ */
+const retirarCuenta = async (userId: unknown, { borrada = false } = {}) => {
+  const suyos = await TorneoModel.distinct("_id", { creadorId: userId, estado: { $in: ABIERTOS } });
+  for (const id of suyos) {
+    await conBloqueo(String(id), async (t) => {
+      t.set({ estado: "cancelado", inscripcionAbierta: false });
+      await registrar(t, null, "torneo_cancelado");
+    });
+  }
+  await TorneoModel.updateMany({ "colaboradores.userId": userId }, { $pull: { colaboradores: { userId } } });
+
+  const parejas = await ParejaTorneoModel.find({ "jugadores.userId": userId, estado: { $ne: "retirada" } });
+  const vivos = (
+    await TorneoModel.distinct("_id", { _id: { $in: parejas.map((p) => p.torneoId) }, estado: { $in: ABIERTOS } })
+  ).map(String);
+  for (const pareja of parejas.filter((p) => vivos.includes(String(p.torneoId)))) {
+    await conBloqueo(String(pareja.torneoId), async (t) => {
+      // En una categoría ya terminada su puesto se queda como está
+      if (categoriaDe(t, String(pareja.categoriaId)).fase !== "finalizada") await sacarPareja(t, pareja, null);
+    });
+  }
+
+  if (borrada) {
+    await ParejaTorneoModel.updateMany(
+      { "jugadores.userId": userId },
+      { $set: { "jugadores.$[j].nombre": "Cuenta eliminada" }, $unset: { "jugadores.$[j].userId": 1 } },
+      { arrayFilters: [{ "j.userId": userId }] }
+    );
+  }
 };
 
 /* ————— Partidos ————— */
@@ -1225,7 +1283,7 @@ const enviarResultado = async (
     await registrar(t, user, "resultado_enviado", { partidoId, despues: { juegos } });
     // La mesa queda libre en cuanto se envía el resultado
     await llamarMesas(t);
-    await TorneoNotifier.confirmar(t, partido, miPareja);
+    await luego(t, () => TorneoNotifier.confirmar(t, partido, miPareja));
   });
   return detalleDTO(torneo, user);
 };
@@ -1254,7 +1312,7 @@ const responderResultado = async (
       partido.estado = "disputa";
       await partido.save();
       await registrar(t, user, "resultado_rechazado", { partidoId });
-      await TorneoNotifier.rechazado(t, partido, miPareja);
+      await luego(t, () => TorneoNotifier.rechazado(t, partido, miPareja));
     }
   });
   return detalleDTO(torneo, user);
@@ -1284,22 +1342,27 @@ const EXTENSION: Record<string, string> = { "image/jpeg": "jpg", "image/png": "p
 /** Sube o cambia el cartel del torneo (su foto de portada); vale en cualquier momento */
 const cambiarCartel = async (user: UserDoc, id: string, file?: Express.Multer.File) => {
   if (!file?.buffer) throw apiError(400, "No se recibió ninguna imagen", "FOTO_AUSENTE");
+  // El permiso se mira antes de subir nada, y otra vez con el torneo reservado
+  const previo = await TorneoModel.findById(id);
+  if (!previo) throw noEncontrado();
+  exigir(previo, user, ORGANIZA);
+  // Subir la imagen puede tardar: se hace sin reservar el torneo, que solo se toca para apuntar la ruta
+  const ruta = `torneos/${id}/${uuidv4()}.${EXTENSION[file.mimetype] ?? "jpg"}`;
+  await bucket.file(ruta).save(file.buffer, { contentType: file.mimetype, resumable: false, public: false }).catch(falloAlmacenamiento);
+
+  let anterior = previo.cartel;
   const torneo = await conBloqueo(id, async (t) => {
     exigir(t, user, ORGANIZA);
-    const ruta = `torneos/${id}/${uuidv4()}.${EXTENSION[file.mimetype] ?? "jpg"}`;
-    await bucket.file(ruta).save(file.buffer, { contentType: file.mimetype, resumable: false, public: false }).catch(falloAlmacenamiento);
-
-    const anterior = t.cartel;
+    anterior = t.cartel;
     t.cartel = ruta;
-    await t.save();
-    if (anterior) {
-      // El cartel viejo ya no se usa: si no se puede borrar, solo queda huérfano
-      await bucket
-        .file(anterior)
-        .delete({ ignoreNotFound: true })
-        .catch((err) => console.error("Error al borrar el cartel anterior del torneo:", err));
-    }
   });
+  if (anterior) {
+    // El cartel viejo ya no se usa: si no se puede borrar, solo queda huérfano
+    await bucket
+      .file(anterior)
+      .delete({ ignoreNotFound: true })
+      .catch((err) => console.error("Error al borrar el cartel anterior del torneo:", err));
+  }
   return detalleDTO(torneo, user);
 };
 
@@ -1334,7 +1397,7 @@ const moverMesa = async (user: UserDoc, id: string, partidoId: string, mesa: num
     await partido.save();
     await registrar(t, user, "mesa_cambiada", { partidoId, antes, despues: { mesa } });
     // Llamado a mano: las mesas automáticas no lo ven como nuevo y no avisarían
-    if (mesa !== null) await TorneoNotifier.teToca(t, [partidoId]);
+    if (mesa !== null) await luego(t, () => TorneoNotifier.teToca(t, [partidoId]));
     // Devuelto a la cola: su mesa es para otro partido; sin esto se le volvería a llamar al momento
     await llamarMesas(t, mesa === null ? partidoId : undefined);
   });
@@ -1571,6 +1634,7 @@ export const TorneoService = {
   altaManual,
   editarPareja,
   quitarPareja,
+  retirarCuenta,
   enviarResultado,
   responderResultado,
   marcarNoPresentado,

@@ -1,4 +1,5 @@
 import { responseHandler } from "@/middleware";
+import { claveTorneoLimiter } from "@/middleware/rateLimit";
 import { requireActiveUser, requireAuth } from "@/middleware/auth";
 import { uploadSingleImage } from "@/middleware/upload";
 import { validate } from "@/middleware/validate";
@@ -75,7 +76,7 @@ router.post("/torneos/:id/cuadro", ...torneo, categoria, responseHandler(C.abrir
 router.post("/torneos/:id/inscripcion/codigo", ...torneo, responseHandler(C.regenerarCodigo));
 
 /* —— Parejas —— */
-router.post("/torneos/:id/parejas", ...torneo, validate(apuntarseSchema), responseHandler(C.apuntarse));
+router.post("/torneos/:id/parejas", ...torneo, claveTorneoLimiter, validate(apuntarseSchema), responseHandler(C.apuntarse));
 router.post("/torneos/:id/parejas/equipo", ...torneo, validate(parejaEquipoSchema), responseHandler(C.altaEquipo));
 router.post(
   "/torneos/:id/parejas/manual",
@@ -100,7 +101,7 @@ router.post(`${rutaPlaza}/codigo`, ...plaza, responseHandler(C.codigoPlaza));
 router.put(`${rutaPlaza}/cuenta`, ...plaza, validate(cuentaPlazaSchema), responseHandler(C.asignarPlaza));
 router.delete(`${rutaPlaza}/cuenta`, ...plaza, responseHandler(C.liberarPlaza));
 router.get("/torneos/:id/plazas/:codigo", ...codigoPlaza, responseHandler(C.verPlaza));
-router.post("/torneos/:id/plazas/:codigo/reclamar", ...codigoPlaza, responseHandler(C.reclamarPlaza));
+router.post("/torneos/:id/plazas/:codigo/reclamar", ...codigoPlaza, claveTorneoLimiter, responseHandler(C.reclamarPlaza));
 router.put("/torneos/:id/cabezas-de-serie", ...torneo, validate(cabezasSchema), responseHandler(C.ponerCabezas));
 
 /* —— Partidos —— */

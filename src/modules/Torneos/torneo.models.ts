@@ -3,7 +3,8 @@ import { HydratedDocument, InferSchemaType, model, Schema } from "mongoose";
 const { ObjectId, Mixed } = Schema.Types;
 
 export const TIPOS_TORNEO = ["bar", "grande"] as const;
-export const ESTADOS_TORNEO = ["inscripcion", "en_curso", "finalizado"] as const;
+/** cancelado: su creador ya no tiene cuenta activa; se conserva, pero no se juega ni se anuncia */
+export const ESTADOS_TORNEO = ["inscripcion", "en_curso", "finalizado", "cancelado"] as const;
 /**
  * publico: lo ve cualquiera y sale en las listas. privado: solo con su enlace.
  * participantes: solo quien juega u organiza; el enlace enseña lo justo para apuntarse.
@@ -111,6 +112,8 @@ const TorneoSchema = new Schema(
     version: { type: Number, default: 1 },
     /** Mientras no haya pasado, otra operación está modificando el torneo */
     bloqueoHasta: { type: Date, default: null },
+    /** Qué operación tiene la reserva: solo ella puede guardar y soltarla */
+    bloqueoDe: { type: String, default: null },
   },
   { timestamps: true }
 );

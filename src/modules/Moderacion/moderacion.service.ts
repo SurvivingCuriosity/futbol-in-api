@@ -1,3 +1,4 @@
+import { TorneoService } from "@/modules/Torneos/torneo.service";
 import { PARTIDAS } from "@/config/partidas";
 import { getAvatarUrl } from "@/infra/gcp_storage.service";
 import { DispositivoService } from "@/modules/Dispositivos/dispositivo.service";
@@ -239,6 +240,7 @@ const suspender = async (
     now
   );
   await PartidaCleanup.removeFromJoined(target._id, { now });
+  await TorneoService.retirarCuenta(target._id);
   await DispositivoService.deleteByUser(String(target._id));
 };
 
