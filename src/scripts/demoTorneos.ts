@@ -76,6 +76,16 @@ const jugar = async (orga: UserDoc, torneo: Torneo, n: number, juegos: { a: numb
     status: UserStatus.DONE,
   })) as unknown as UserDoc;
 
+  // Otra cuenta, sin torneos, para ver inicio como alguien que no está apuntado a ninguno: demo2@example.com / demo1234
+  await UserModel.create({
+    email: "demo2@example.com",
+    name: "demo2",
+    nombre: "Lola",
+    password: await bcrypt.hash("demo1234", 4),
+    provider: Object.values(AuthProvider)[0],
+    status: UserStatus.DONE,
+  });
+
   // Unos bares en el mapa, para poder vincular un torneo a uno
   const bares = [
     ["Bar Pepe", "Rúa Nova 12", "Lugo, Lugo", -7.556, 43.012],
