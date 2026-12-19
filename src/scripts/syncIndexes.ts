@@ -9,7 +9,7 @@
  */
 import { connectDB, disconnectDB } from "@/config/db";
 import { DEVELOPMENT } from "@/config";
-import { DispositivoModel } from "@/modules/Dispositivos/dispositivo.model";
+import { DispositivoModel, SuscripcionWebModel } from "@/modules/Dispositivos/dispositivo.model";
 import { EquipoModel } from "@/modules/Equipos/equipo.model";
 import { FutbolinModel } from "@/modules/Futbolines/futbolin.model";
 import { BloqueoModel } from "@/modules/Moderacion/bloqueo.model";
@@ -35,6 +35,7 @@ const MODELS: mongoose.Model<any>[] = [
   FutbolinModel,
   MunicipioGeoModel,
   DispositivoModel,
+  SuscripcionWebModel,
   PartidaModel,
   MensajeModel,
   BloqueoModel,
