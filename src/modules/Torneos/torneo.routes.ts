@@ -114,6 +114,7 @@ router.post(
   validate(noPresentadoSchema),
   responseHandler(C.noPresentado)
 );
+router.post(`${rutaPartido}/empezar`, ...partido, responseHandler(C.empezar));
 router.post(`${rutaPartido}/mesa`, ...partido, validate(mesaSchema), responseHandler(C.mesa));
 
 /* —— Colaboradores —— */

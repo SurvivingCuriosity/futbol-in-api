@@ -1,5 +1,5 @@
 import { verifyGoogleIdToken } from "@/infra/oidc.service";
-import { PartidoTorneoModel, TorneoModel } from "@/modules/Torneos/torneo.models";
+import { ParejaTorneoModel, PartidoTorneoModel, TorneoModel } from "@/modules/Torneos/torneo.models";
 import { Types } from "mongoose";
 import { UserModel } from "@/modules/User/user.model";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -491,6 +491,19 @@ describe("desarrollo del torneo", () => {
       expect(res.body.error.code).toBe("GRUPOS_PEQUENOS");
     });
 
+    it("un sorteo que falla no se lleva por delante las solicitudes pendientes", async () => {
+      const { orga, id } = await conGrupos(5);
+      const { _id, ...una } = (await ParejaTorneoModel.findOne({ torneoId: id }).lean())!;
+      await ParejaTorneoModel.create({ ...una, nombre: "Por aceptar", estado: "pendiente" });
+
+      expect((await post(orga, `/torneos/${id}/sortear`, { numGrupos: 3 })).status).toBe(400);
+      expect(await ParejaTorneoModel.countDocuments({ torneoId: id, estado: "pendiente" })).toBe(1);
+
+      // Y cuando el sorteo sale bien, sí se quedan fuera
+      expect((await post(orga, `/torneos/${id}/sortear`, { numGrupos: 1 })).status).toBe(200);
+      expect(await ParejaTorneoModel.countDocuments({ torneoId: id, estado: "pendiente" })).toBe(0);
+    });
+
     it("no admite grupos de los que tendrían que pasar más parejas de las que tienen", async () => {
       const { orga, id } = await conGrupos(6, 3);
       // 3 grupos de 2 y pasan 3 de cada uno: imposible
@@ -667,6 +680,34 @@ describe("desarrollo del torneo", () => {
     await api().patch(`/torneos/${id}`).set(bearer(orga.token)).send({ pausado: true });
     const cola = (await post(orga, ruta, { mesa: null })).body.data;
     expect(partido(cola, "c-r1-0")).toMatchObject({ estado: "pendiente", mesa: null });
+  });
+
+  it("con el torneo en marcha, el partido devuelto a la cola deja su mesa al siguiente y no se le vuelve a llamar", async () => {
+    const { orga, id } = await torneoManual(4, { numMesas: 1 });
+    const t = (await post(orga, `/torneos/${id}/sortear`)).body.data;
+    expect(partido(t, "c-r1-0")).toMatchObject({ estado: "llamado", mesa: 1 });
+
+    const res = (await post(orga, `/torneos/${id}/partidos/${partido(t, "c-r1-0").id}/mesa`, { mesa: null })).body.data;
+
+    expect(partido(res, "c-r1-0")).toMatchObject({ estado: "pendiente", mesa: null });
+    expect(partido(res, "c-r1-1")).toMatchObject({ estado: "llamado", mesa: 1 });
+  });
+
+  it("quien lleva el torneo marca que un partido llamado ya se está jugando; los jugadores no", async () => {
+    const { orga, id } = await torneoManual(4);
+    const t = (await post(orga, `/torneos/${id}/sortear`)).body.data;
+    const ruta = (clave: string) => `/torneos/${id}/partidos/${partido(t, clave).id}/empezar`;
+
+    expect((await post(await createPlayer("ana"), ruta("c-r1-0"))).status).toBe(403);
+    // Solo el que tiene mesa: el siguiente sigue esperando
+    expect((await post(orga, ruta("c-r1-1"))).status).toBe(409);
+
+    const res = await post(orga, ruta("c-r1-0"));
+    expect(partido(res.body.data, "c-r1-0")).toMatchObject({ estado: "en_juego", mesa: 1 });
+    // Sigue ocupando su mesa y admite el resultado como cualquier otro
+    expect(partido(res.body.data, "c-r1-1").estado).toBe("pendiente");
+    const fin = await resultado(orga, id, res.body.data, "c-r1-0");
+    expect(partido(fin.body.data, "c-r1-0").estado).toBe("finalizado");
   });
 
   it("en pausa no se llama a nadie; al reanudar se ocupan las mesas", async () => {

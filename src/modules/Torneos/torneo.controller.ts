@@ -69,6 +69,8 @@ export const TorneoController = {
       ),
       "Partido dado por perdido"
     ),
+  empezar: async (req: Req) =>
+    ok(await S.empezarPartido(req.dbUser!, id(req), req.validatedParams!.partidoId), "Partido en juego"),
   mesa: async (req: Req) =>
     ok(
       await S.moverMesa(req.dbUser!, id(req), req.validatedParams!.partidoId, req.validated!.mesa),

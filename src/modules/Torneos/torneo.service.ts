@@ -244,18 +244,20 @@ const registrar = (
 ) => TorneoEventoModel.create({ torneoId: torneo._id, actorId: actor?._id ?? null, tipo, ...datos });
 
 /** Llama a las mesas libres los siguientes partidos jugables de todo el torneo */
-const llamarMesas = async (torneo: TorneoDoc) => {
+/** @param saltar partido que esta vez no se llama: el que se acaba de devolver a la cola */
+const llamarMesas = async (torneo: TorneoDoc, saltar?: string) => {
   if (torneo.estado !== "en_curso" || torneo.pausado) return;
   // shortcut: lee todos los partidos del torneo en cada cambio; con cientos de
   // parejas conviene leer solo los pendientes y los que ocupan mesa.
   const docs = await PartidoTorneoModel.find({ torneoId: torneo._id });
   const antes = docs.map((d) => aMotor(d, String(d._id)));
-  const despues = asignarMesas(antes, {
+  const despues = asignarMesas(antes.filter((p) => p.id !== saltar), {
     mesas: torneo.mesas.map((m) => m.numero),
     descansoMs: torneo.descansoMin * 60_000,
     ahora: Date.now(),
   });
-  const llamados = despues.filter((p, i) => p.estado === "llamado" && antes[i].estado !== "llamado");
+  const yaLlamados = new Set(antes.filter((p) => p.estado === "llamado").map((p) => p.id));
+  const llamados = despues.filter((p) => p.estado === "llamado" && !yaLlamados.has(p.id));
   if (!llamados.length) return;
 
   await PartidoTorneoModel.bulkWrite(
@@ -781,9 +783,6 @@ const sortear = async (user: UserDoc, id: string, { categoriaId, ...pedido }: So
     if (parejas.length < 2) {
       throw apiError(409, "Hacen falta al menos 2 parejas para sortear", "FALTAN_PAREJAS");
     }
-    // Las solicitudes que nadie aceptó se quedan fuera: tras el sorteo ya no pueden entrar
-    await ParejaTorneoModel.deleteMany({ torneoId: t._id, categoriaId: cat._id, estado: "pendiente" });
-
     if (cat.formato === "eliminatoria") {
       const cabezas = parejas
         .filter((p) => p.cabezaDeSerie !== null)
@@ -822,6 +821,10 @@ const sortear = async (user: UserDoc, id: string, { categoriaId, ...pedido }: So
       cat.set("grupos", grupos);
       cat.fase = "grupos";
     }
+
+    // Las solicitudes que nadie aceptó se quedan fuera: tras el sorteo ya no pueden entrar.
+    // Se borran aquí, con el sorteo ya hecho: si falla por el camino, siguen donde estaban.
+    await ParejaTorneoModel.deleteMany({ torneoId: t._id, categoriaId: cat._id, estado: "pendiente" });
 
     t.estado = "en_curso";
     t.inscripcionAbierta = t.categorias.some((c) => c.fase === "inscripcion");
@@ -1304,7 +1307,26 @@ const moverMesa = async (user: UserDoc, id: string, partidoId: string, mesa: num
     await registrar(t, user, "mesa_cambiada", { partidoId, antes, despues: { mesa } });
     // Llamado a mano: las mesas automáticas no lo ven como nuevo y no avisarían
     if (mesa !== null) await TorneoNotifier.teToca(t, [partidoId]);
-    await llamarMesas(t);
+    // Devuelto a la cola: su mesa es para otro partido; sin esto se le volvería a llamar al momento
+    await llamarMesas(t, mesa === null ? partidoId : undefined);
+  });
+  return detalleDTO(torneo, user);
+};
+
+/**
+ * Quien lleva el torneo confirma que un partido llamado ya se está jugando: así la mesa
+ * de control solo avisa de las llamadas a las que nadie ha acudido.
+ */
+const empezarPartido = async (user: UserDoc, id: string, partidoId: string) => {
+  const torneo = await conBloqueo(id, async (t) => {
+    exigir(t, user, ARBITRA);
+    const { partido } = await partidoDe(t, partidoId);
+    if (partido.estado !== "llamado") {
+      throw apiError(409, "Solo empieza un partido que está llamado a una mesa", "PARTIDO_NO_JUGABLE");
+    }
+    partido.set({ estado: "en_juego" });
+    await partido.save();
+    await registrar(t, user, "partido_empezado", { partidoId });
   });
   return detalleDTO(torneo, user);
 };
@@ -1525,6 +1547,7 @@ export const TorneoService = {
   responderResultado,
   marcarNoPresentado,
   moverMesa,
+  empezarPartido,
   confirmarVencidos,
   agregarColaborador,
   quitarColaborador,
