@@ -1,4 +1,4 @@
-import { aplicarResultado, formatoDePartido, generarCuadro, generarCuadroDoble, noPresentado, ordenarClasificados, retirarPareja } from "@/modules/Torneos/motor/cuadro";
+import { aplicarResultado, esFinal, formatoDePartido, generarCuadro, generarCuadroDoble, noPresentado, ordenarClasificados, retirarPareja } from "@/modules/Torneos/motor/cuadro";
 import { clasificarGrupo, generarGrupos } from "@/modules/Torneos/motor/grupos";
 import { asignarMesas } from "@/modules/Torneos/motor/mesas";
 import { Formato, Juego, Partido } from "@/modules/Torneos/motor/tipos";
@@ -340,6 +340,22 @@ describe("retirarPareja", () => {
     const semi = ps.find((p) => p.ronda === 2 && p.posicion === 0)!;
     expect(semi).toMatchObject({ estado: "finalizado", ganador: "s4" });
     expect(ps.find((p) => p.ronda === 3)!.parejaA).toBe("s4");
+  });
+});
+
+describe("esFinal", () => {
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `s${i + 1}`);
+  it("en eliminatoria directa es el partido de la última ronda, no el tercer puesto ni las semifinales", () => {
+    const ps = generarCuadro(ids(8), { tercerPuesto: true });
+    const finales = ps.filter((p) => esFinal(p, ps));
+    expect(finales).toHaveLength(1);
+    expect(finales[0].id).not.toBe("c-3");
+    expect(finales[0].ronda).toBe(Math.max(...ps.map((p) => p.ronda)));
+  });
+  it("en doble eliminación solo es la gran final, y en grupos ninguno", () => {
+    const ps = generarCuadroDoble(ids(8));
+    expect(ps.filter((p) => esFinal(p, ps)).map((p) => p.cuadro)).toEqual(["final"]);
+    expect(esFinal({ id: "g-1", fase: "grupos", ronda: 3 }, [{ fase: "grupos", ronda: 3 }])).toBe(false);
   });
 });
 

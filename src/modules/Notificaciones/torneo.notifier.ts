@@ -1,3 +1,5 @@
+import { esFinal } from "@/modules/Torneos/motor/cuadro";
+import { Partido } from "@/modules/Torneos/motor/tipos";
 import { EquipoDoc } from "@/modules/Equipos/equipo.model";
 import { ParejaDoc, ParejaTorneoModel, PartidoDoc, PartidoTorneoModel, TorneoDoc } from "@/modules/Torneos/torneo.models";
 import { TipoNotificacion } from "futbol-in-core/enum";
@@ -29,11 +31,14 @@ const teToca = async (torneo: TorneoDoc, partidoIds: string[]) => {
   for (const partido of partidos) {
     const parejas = await parejasDe(partido, partido.parejaA);
     if (!parejas) continue;
+    const delCuadro = await PartidoTorneoModel.find({ torneoId: torneo._id, categoriaId: partido.categoriaId, fase: "cuadro" }, { fase: 1, ronda: 1 }).lean();
+    const final = esFinal({ id: partido.clave, fase: partido.fase as Partido["fase"], ronda: partido.ronda, cuadro: (partido.cuadro as Partido["cuadro"]) ?? undefined }, delCuadro as Pick<Partido, "fase" | "ronda">[]);
+    const que = final ? "🏆 Te toca jugar la final" : "Te toca jugar";
     for (const [mia, rival] of [parejas, [parejas[1], parejas[0]] as const]) {
       await NotificacionService.enviarSinFallar(cuentas(mia), {
         tipo: TipoNotificacion.TORNEO_TE_TOCA,
         // Con una sola mesa no hay nada que decir: es obvio cuál es
-        title: torneo.mesas.length > 1 ? `Te toca jugar · Mesa ${partido.mesa}` : "Te toca jugar",
+        title: torneo.mesas.length > 1 ? `${que} · Mesa ${partido.mesa}` : que,
         body: `Contra ${rival.nombre} · ${torneo.nombre}`,
         ...destino(torneo, partido),
       });

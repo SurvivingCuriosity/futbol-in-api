@@ -19,6 +19,7 @@ import {
   retirarPareja,
   formatoDePartido,
   validarJuegos,
+  esFinal,
 } from "./motor/cuadro";
 import { TorneoNotifier } from "@/modules/Notificaciones/torneo.notifier";
 import { pasosDe } from "./motor/pasos";
@@ -624,6 +625,8 @@ const avisosDe = (
       ...(resto.tipo === "te_toca" && {
         // Con una sola mesa no se dice cuál: es obvio, y sin número la tarjeta no la enseña
         ...(torneo.mesas.length === 1 && { mesa: null }),
+        // La final se avisa de otra manera
+        final: esFinal(aMotor(d), partidos.filter((x) => igual(x.categoriaId, d.categoriaId))),
         formato: formatoDePartido(aMotor(d), partidos, formatosDe(categoriaDe(torneo, String(d.categoriaId)))),
       }),
     };
@@ -697,12 +700,25 @@ const mios = async (user: UserDoc) => {
     .sort({ fecha: -1 })
     .limit(100);
   // Organizar o arbitrar no es jugar: inicio solo anuncia los torneos en los que tiene pareja en pie
-  const apuntado = (
-    await ParejaTorneoModel.distinct("torneoId", { "jugadores.userId": user._id, estado: "activa" })
-  ).map(String);
+  const mias = await ParejaTorneoModel.find({ "jugadores.userId": user._id, estado: "activa" }, { torneoId: 1, categoriaId: 1 }).lean();
   return Promise.all(
-    torneos.map(async (t) => ({ ...(await resumenDTO(t)), apuntado: apuntado.includes(String(t._id)) }))
+    torneos.map(async (t) => {
+      const mia = mias.find((p) => igual(p.torneoId, t._id));
+      return {
+        ...(await resumenDTO(t)),
+        apuntado: !!mia,
+        eliminado: !!mia && t.estado === "en_curso" && (await eliminada(t, mia)),
+      };
+    })
   );
+};
+
+/** En un torneo en juego, a la pareja ya no le queda nada por jugar y no es porque haya ganado la final */
+const eliminada = async (t: TorneoDoc, mia: { _id: unknown; categoriaId: unknown }) => {
+  const partidos = (await PartidoTorneoModel.find({ torneoId: t._id, categoriaId: mia.categoriaId })).map((p) => aMotor(p));
+  const id = String(mia._id);
+  if (!partidos.length || pasosDe(partidos, id).length) return false;
+  return !partidos.some((p) => p.ganador === id && esFinal(p, partidos));
 };
 
 const RADIO_TIERRA_KM = 6378.1;

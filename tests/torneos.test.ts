@@ -1105,7 +1105,7 @@ describe("GET /torneos/avisos", () => {
   it("a quien tiene un partido llamado le dice en qué mesa y contra quién", async () => {
     const { id, ana, partido } = await empezado();
     expect(await avisos(ana)).toEqual([
-      { tipo: "te_toca", torneoId: id, torneo: "Torneo del Bar Pepe", partidoId: partido.id, rival: "marta-luis", mesa: null, formato: partido.formato },
+      { tipo: "te_toca", torneoId: id, torneo: "Torneo del Bar Pepe", partidoId: partido.id, rival: "marta-luis", mesa: null, final: true, formato: partido.formato },
     ]);
   });
 
@@ -1140,6 +1140,31 @@ describe("GET /torneos/avisos", () => {
     expect((await ver(orga, id)).misAvisos).toEqual([]);
   });
 
+  it("entre sus torneos, quien pierde y ya no tiene nada que jugar sale como eliminado; quien sigue, no", async () => {
+    const orga = await organizador();
+    const id = (await crearTorneo(orga, { numMesas: 2 })).body.data.id as string;
+    const equipos = [];
+    for (const [a, b] of [["ana", "pablo"], ["marta", "luis"], ["sara", "ivan"], ["eva", "leo"]]) {
+      const e = await equipo(a, b);
+      equipos.push(e);
+      await post(e.uno, `/torneos/${id}/parejas`, { equipoId: e.equipoId, password: "futbolin" });
+    }
+    await post(orga, `/torneos/${id}/sortear`);
+    const eliminado = async (de: Jugador) => (await api().get("/torneos/mios").set(bearer(de.token))).body.data[0].eliminado;
+    for (const e of equipos) expect(await eliminado(e.uno)).toBe(false);
+
+    // Quien organiza da por bueno el resultado de una semifinal: gana el lado A
+    const t = await ver(orga, id);
+    const semi = t.partidos.find((p: any) => p.mesa !== null);
+    await post(orga, `/torneos/${id}/partidos/${semi.id}/resultado`, { juegos: GANA_A });
+    const de = (parejaId: string) => equipos.find((e) => e.equipoId === t.parejas.find((p: any) => p.id === parejaId).equipoId)!.uno;
+
+    expect(await eliminado(de(semi.parejaB))).toBe(true);
+    expect(await eliminado(de(semi.parejaA))).toBe(false);
+    // Quien solo organiza no juega: no puede estar eliminado
+    expect((await api().get("/torneos/mios").set(bearer(orga.token))).body.data[0].eliminado).toBe(false);
+  });
+
   it("con una sola mesa, a quien no le ha tocado todavía le dice a qué espera", async () => {
     const orga = await organizador();
     const id = (await crearTorneo(orga)).body.data.id as string;
@@ -1161,7 +1186,7 @@ describe("GET /torneos/avisos", () => {
   describe("notificaciones al móvil", () => {
     it("con varias mesas, el aviso y la tarjeta dicen en cuál se juega", async () => {
       const { id, ana, push } = await empezado(2);
-      expect((await push("torneo_te_toca"))[0].title).toBe("Te toca jugar · Mesa 1");
+      expect((await push("torneo_te_toca"))[0].title).toBe("🏆 Te toca jugar la final · Mesa 1");
       expect((await ver(ana, id)).misAvisos[0]).toMatchObject({ tipo: "te_toca", mesa: 1 });
     });
 
@@ -1170,8 +1195,8 @@ describe("GET /torneos/avisos", () => {
       const enviados = await push("torneo_te_toca");
       expect(enviados.map((p) => p.para).sort()).toEqual(["ana", "luis", "marta", "pablo"]);
       expect(enviados.find((p) => p.para === "ana")).toMatchObject({
-        // Con una sola mesa no se dice cuál
-        title: "Te toca jugar",
+        // Con una sola mesa no se dice cuál; con dos parejas, el único partido es la final
+        title: "🏆 Te toca jugar la final",
         body: "Contra marta-luis · Torneo del Bar Pepe",
         channelId: "torneos",
         priority: "high",

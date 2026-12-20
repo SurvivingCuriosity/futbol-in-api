@@ -251,6 +251,16 @@ export const formatoDePartido = (
   return (p.ronda === rondas ? f.final : null) ?? f.cuadro;
 };
 
+/** Si el partido decide el torneo: la gran final de la doble eliminación o la última ronda del cuadro (no el tercer puesto) */
+export const esFinal = (
+  p: Pick<Partido, "id" | "fase" | "ronda" | "cuadro">,
+  partidos: Pick<Partido, "fase" | "ronda">[]
+) => {
+  if (p.fase !== "cuadro") return false;
+  if (p.cuadro) return p.cuadro === "final";
+  return p.id !== "c-3" && p.ronda === Math.max(...partidos.filter((x) => x.fase === "cuadro").map((x) => x.ronda));
+};
+
 export const validarJuegos = (juegos: Juego[], { golesPorJuego, mejorDe }: Formato): Lado => {
   const necesarios = Math.ceil(mejorDe / 2);
   let a = 0;
