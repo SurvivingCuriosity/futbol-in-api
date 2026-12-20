@@ -622,6 +622,8 @@ const avisosDe = (
       ...(resto.tipo === "confirmar" && { confirmarAntesDe: d.confirmarAntesDe ?? null }),
       // A cuánto se juega, para no tener que preguntarlo en la mesa
       ...(resto.tipo === "te_toca" && {
+        // Con una sola mesa no se dice cuál: es obvio, y sin número la tarjeta no la enseña
+        ...(torneo.mesas.length === 1 && { mesa: null }),
         formato: formatoDePartido(aMotor(d), partidos, formatosDe(categoriaDe(torneo, String(d.categoriaId)))),
       }),
     };

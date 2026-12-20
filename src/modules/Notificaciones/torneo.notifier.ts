@@ -32,7 +32,8 @@ const teToca = async (torneo: TorneoDoc, partidoIds: string[]) => {
     for (const [mia, rival] of [parejas, [parejas[1], parejas[0]] as const]) {
       await NotificacionService.enviarSinFallar(cuentas(mia), {
         tipo: TipoNotificacion.TORNEO_TE_TOCA,
-        title: `Te toca jugar · Mesa ${partido.mesa}`,
+        // Con una sola mesa no hay nada que decir: es obvio cuál es
+        title: torneo.mesas.length > 1 ? `Te toca jugar · Mesa ${partido.mesa}` : "Te toca jugar",
         body: `Contra ${rival.nombre} · ${torneo.nombre}`,
         ...destino(torneo, partido),
       });

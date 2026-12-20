@@ -1054,9 +1054,9 @@ describe("GET /torneos/avisos", () => {
   const avisos = async (de: Jugador) => (await api().get("/torneos/avisos").set(bearer(de.token))).body.data as any[];
 
   /** Torneo empezado con dos equipos con cuenta: ana-pablo contra marta-luis, llamados a la mesa 1 */
-  const empezado = async () => {
+  const empezado = async (numMesas = 1) => {
     const orga = await organizador();
-    const id = (await crearTorneo(orga)).body.data.id as string;
+    const id = (await crearTorneo(orga, { numMesas })).body.data.id as string;
     const uno = await equipo("ana", "pablo");
     const dos = await equipo("marta", "luis");
     await post(uno.uno, `/torneos/${id}/parejas`, { equipoId: uno.equipoId, password: "futbolin" });
@@ -1105,7 +1105,7 @@ describe("GET /torneos/avisos", () => {
   it("a quien tiene un partido llamado le dice en qué mesa y contra quién", async () => {
     const { id, ana, partido } = await empezado();
     expect(await avisos(ana)).toEqual([
-      { tipo: "te_toca", torneoId: id, torneo: "Torneo del Bar Pepe", partidoId: partido.id, rival: "marta-luis", mesa: 1, formato: partido.formato },
+      { tipo: "te_toca", torneoId: id, torneo: "Torneo del Bar Pepe", partidoId: partido.id, rival: "marta-luis", mesa: null, formato: partido.formato },
     ]);
   });
 
@@ -1159,12 +1159,19 @@ describe("GET /torneos/avisos", () => {
   });
 
   describe("notificaciones al móvil", () => {
+    it("con varias mesas, el aviso y la tarjeta dicen en cuál se juega", async () => {
+      const { id, ana, push } = await empezado(2);
+      expect((await push("torneo_te_toca"))[0].title).toBe("Te toca jugar · Mesa 1");
+      expect((await ver(ana, id)).misAvisos[0]).toMatchObject({ tipo: "te_toca", mesa: 1 });
+    });
+
     it("al llamar un partido a una mesa, avisa a los cuatro jugadores de dónde y contra quién", async () => {
       const { id, partido, push } = await empezado();
       const enviados = await push("torneo_te_toca");
       expect(enviados.map((p) => p.para).sort()).toEqual(["ana", "luis", "marta", "pablo"]);
       expect(enviados.find((p) => p.para === "ana")).toMatchObject({
-        title: "Te toca jugar · Mesa 1",
+        // Con una sola mesa no se dice cuál
+        title: "Te toca jugar",
         body: "Contra marta-luis · Torneo del Bar Pepe",
         channelId: "torneos",
         priority: "high",
