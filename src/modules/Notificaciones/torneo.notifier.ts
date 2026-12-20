@@ -54,6 +54,20 @@ const confirmar = async (torneo: TorneoDoc, partido: PartidoDoc, envia: ParejaDo
   // Los goles de quien recibe el aviso van primero
   const rivalEsA = String(partido.parejaA) === String(rival._id);
   const marcador = partido.juegos.map((j) => (rivalEsA ? `${j.a}-${j.b}` : `${j.b}-${j.a}`)).join(", ");
+  if (!cuentas(rival).length) {
+    // La pareja rival no tiene ninguna cuenta: lo revisa quien lleva el torneo. Si nadie responde, se da por bueno a su plazo.
+    const suyo = partido.juegos.map((j) => (rivalEsA ? `${j.b}-${j.a}` : `${j.a}-${j.b}`)).join(", ");
+    await NotificacionService.enviarSinFallar(
+      [torneo.creadorId as Types.ObjectId, ...torneo.colaboradores.map((c) => c.userId as Types.ObjectId)],
+      {
+        tipo: TipoNotificacion.TORNEO_CONFIRMAR,
+        title: "Confirma un resultado",
+        body: `${envia.nombre} dice ${suyo} contra ${rival.nombre}, que no tiene cuenta`,
+        ...destino(torneo, partido),
+      }
+    );
+    return;
+  }
   await NotificacionService.enviarSinFallar(cuentas(rival), {
     tipo: TipoNotificacion.TORNEO_CONFIRMAR,
     title: "Confirma el resultado",

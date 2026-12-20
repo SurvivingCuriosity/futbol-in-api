@@ -1207,6 +1207,25 @@ describe("GET /torneos/avisos", () => {
       expect(enviados[0].data).not.toHaveProperty("partidaId");
     });
 
+    it("si la pareja rival no tiene ninguna cuenta, pide confirmarlo a quien lleva el torneo", async () => {
+      const orga = await organizador();
+      const id = (await crearTorneo(orga)).body.data.id as string;
+      const { uno: ana, equipoId } = await equipo("ana", "pablo");
+      await post(ana, `/torneos/${id}/parejas`, { equipoId, password: "futbolin" });
+      await post(orga, `/torneos/${id}/parejas/manual`, { nombre: "Los del bar", jugadores: ["Juan", "Pepe"] });
+      const delOrga = await registerDevice(orga);
+      await post(orga, `/torneos/${id}/sortear`);
+      await clearPushes();
+      const t = await ver(orga, id);
+      const anaEsA = t.parejas.find((p: any) => p.id === t.partidos[0].parejaA).nombre === "ana-pablo";
+
+      await post(ana, `/torneos/${id}/partidos/${t.partidos[0].id}/resultado`, { juegos: anaEsA ? GANA_A : GANA_B });
+
+      const enviados = (await sentPushes()).filter((p) => p.data.tipo === "torneo_confirmar");
+      expect(enviados).toHaveLength(1);
+      expect(enviados[0]).toMatchObject({ to: delOrga, title: "Confirma un resultado", body: `ana-pablo dice ${anaEsA ? "7-3" : "7-2"} contra Los del bar, que no tiene cuenta` });
+    });
+
     it("al enviar un resultado, pide confirmarlo a la pareja rival con sus goles primero", async () => {
       const { id, marta, partido, t, push } = await empezado();
       await post(marta, `/torneos/${id}/partidos/${partido.id}/resultado`, { juegos: GANA_A });
