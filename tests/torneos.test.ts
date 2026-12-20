@@ -152,6 +152,57 @@ describe("inscripción", () => {
 
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe("JUGADOR_YA_INSCRITO");
+    // Dice quién: quien apunta al equipo no tiene por qué saber dónde más juega su compañero
+    expect(res.body.message).toBe("ana ya está inscrito en este torneo");
+  });
+
+  describe("equipo con un compañero sin cuenta", () => {
+    const sinCuenta = async (de: Jugador, companeroSinCuenta = "Pablo el del bar") =>
+      (await post(de, "/equipos", { nombre: "Con Pablo", color: "#3E63DD", companeroSinCuenta })).body.data;
+    const nombres = (t: any) => t.parejas.map((p: any) => p.jugadores.map((j: any) => j.nombre));
+
+    it("se apunta como cualquier otro, y varios así no se estorban entre sí", async () => {
+      const orga = await organizador();
+      const id = (await crearTorneo(orga)).body.data.id;
+      const ana = await createPlayer("ana");
+      const luis = await createPlayer("luis");
+      const deAna = await sinCuenta(ana);
+      const deLuis = await sinCuenta(luis, "Marta");
+
+      expect((await post(ana, `/torneos/${id}/parejas`, { equipoId: deAna.id, password: "futbolin" })).status).toBe(200);
+      expect((await post(luis, `/torneos/${id}/parejas`, { equipoId: deLuis.id, password: "futbolin" })).status).toBe(200);
+      expect(nombres(await ver(ana, id))).toEqual([["ana", "Pablo el del bar"], ["luis", "Marta"]]);
+    });
+
+    it("cuando el compañero se une con su cuenta, los torneos del equipo pasan a ser también suyos", async () => {
+      const orga = await organizador();
+      const id = (await crearTorneo(orga)).body.data.id;
+      const ana = await createPlayer("ana");
+      const pablo = await createPlayer("pablo");
+      const eq = await sinCuenta(ana);
+      await post(ana, `/torneos/${id}/parejas`, { equipoId: eq.id, password: "futbolin" });
+      expect((await ver(pablo, id)).miParejaId ?? null).toBeNull();
+
+      expect((await post(pablo, "/equipos/unirse", { token: eq.tokenUnion })).status).toBe(200);
+
+      const t = await ver(pablo, id);
+      expect(t.miParejaId).toBe(t.parejas[0].id);
+      expect(nombres(t)).toEqual([["ana", "pablo"]]);
+    });
+
+    it("si al unirse ya juega ese torneo con otra pareja, allí la plaza se queda como estaba", async () => {
+      const orga = await organizador();
+      const id = (await crearTorneo(orga)).body.data.id;
+      const ana = await createPlayer("ana");
+      const eq = await sinCuenta(ana);
+      await post(ana, `/torneos/${id}/parejas`, { equipoId: eq.id, password: "futbolin" });
+      const { uno: pablo, equipoId } = await equipo("pablo", "luis");
+      await post(pablo, `/torneos/${id}/parejas`, { equipoId, password: "futbolin" });
+
+      expect((await post(pablo, "/equipos/unirse", { token: eq.tokenUnion })).status).toBe(200);
+
+      expect(nombres(await ver(pablo, id))).toEqual([["ana", "Pablo el del bar"], ["pablo", "luis"]]);
+    });
   });
 
   it("no se apunta un equipo ajeno ni uno pendiente", async () => {

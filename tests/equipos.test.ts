@@ -164,6 +164,90 @@ describe("responder a la invitación", () => {
   });
 });
 
+describe("equipo con un compañero sin cuenta", () => {
+  const unirse = (de: Jugador, token: string) => api().post("/equipos/unirse").set(bearer(de.token)).send({ token });
+
+  it("queda activo desde el principio, con el nombre del compañero y un código para cuando tenga cuenta", async () => {
+    const ana = await createPlayer("ana");
+
+    const res = await crear(ana, { companeroSinCuenta: "Pablo el del bar" });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      estado: "activo",
+      soyCreador: true,
+      tokenUnion: expect.any(String),
+      jugadores: [{ userId: ana.id, nombre: "ana" }, { userId: null, nombre: "Pablo el del bar" }],
+    });
+  });
+
+  it("no admite a la vez un compañero con cuenta y otro sin ella", async () => {
+    const ana = await createPlayer("ana");
+    await createPlayer("pablo");
+    expect((await crear(ana, { companero: "pablo", companeroSinCuenta: "Pablo" })).status).toBe(400);
+  });
+
+  it("solo se puede tener uno a la vez; al unirse el compañero se puede crear otro", async () => {
+    const ana = await createPlayer("ana");
+    const pablo = await createPlayer("pablo");
+    const { tokenUnion } = (await crear(ana, { companeroSinCuenta: "Pablo" })).body.data;
+
+    const segundo = await crear(ana, { nombre: "Otro", companeroSinCuenta: "Marta" });
+    expect(segundo.status).toBe(409);
+    expect(segundo.body.error.code).toBe("EQUIPO_SIN_CUENTA_LIMITE");
+
+    await unirse(pablo, tokenUnion);
+    expect((await crear(ana, { nombre: "Otro", companeroSinCuenta: "Marta" })).status).toBe(200);
+  });
+
+  it("quien abre el código ve de quién es el equipo y qué plaza va a ocupar", async () => {
+    const ana = await createPlayer("ana");
+    const pablo = await createPlayer("pablo");
+    const { tokenUnion } = (await crear(ana, { companeroSinCuenta: "Pablo el del bar" })).body.data;
+
+    const res = await api().get(`/equipos/invitacion/${tokenUnion}`).set(bearer(pablo.token));
+
+    expect(res.body.data).toMatchObject({ nombre: "Los Zurdos", creador: { nombre: "ana" }, plaza: "Pablo el del bar" });
+  });
+
+  it("el compañero ocupa su plaza con el código, que deja de valer: nadie más puede usarlo", async () => {
+    const ana = await createPlayer("ana");
+    const pablo = await createPlayer("pablo");
+    const luis = await createPlayer("luis");
+    const { id, tokenUnion } = (await crear(ana, { companeroSinCuenta: "Pablo el del bar" })).body.data;
+
+    const res = await unirse(pablo, tokenUnion);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ estado: "activo", jugadores: [{ userId: ana.id }, { userId: pablo.id, nombre: "pablo" }] });
+    expect((await unirse(luis, tokenUnion)).status).toBe(404);
+    const guardado = await EquipoModel.findById(id).lean();
+    expect(guardado!.tokenUnion).toBeUndefined();
+    expect((await mios(ana))[0].tokenUnion).toBeUndefined();
+  });
+
+  it("no deja acabar con dos equipos de la misma pareja, ni unirse al equipo propio", async () => {
+    const ana = await createPlayer("ana");
+    const pablo = await createPlayer("pablo");
+    const yaJuntos = (await crear(ana, { companero: "pablo" })).body.data;
+    await accion(pablo, yaJuntos.id, "aceptar");
+    const { tokenUnion } = (await crear(ana, { nombre: "Otro", companeroSinCuenta: "Pablo" })).body.data;
+
+    expect((await unirse(pablo, tokenUnion)).body.error.code).toBe("EQUIPO_DUPLICADO");
+    expect((await unirse(ana, tokenUnion)).body.error.code).toBe("EQUIPO_CONTIGO_MISMO");
+  });
+
+  it("al disolverlo el código deja de valer", async () => {
+    const ana = await createPlayer("ana");
+    const pablo = await createPlayer("pablo");
+    const { id, tokenUnion } = (await crear(ana, { companeroSinCuenta: "Pablo" })).body.data;
+
+    await api().delete(`/equipos/${id}`).set(bearer(ana.token));
+
+    expect((await unirse(pablo, tokenUnion)).status).toBe(404);
+  });
+});
+
 describe("POST /equipos/unirse (QR)", () => {
   const unirse = (de: Jugador, token: string) =>
     api().post("/equipos/unirse").set(bearer(de.token)).send({ token });
@@ -190,7 +274,7 @@ describe("POST /equipos/unirse (QR)", () => {
     const res = await api().get(`/equipos/invitacion/${tokenUnion}`).set(bearer(pablo.token));
 
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual({ nombre: "Los Zurdos", color: COLOR, fotoUrl: null, creador: { nombre: "ana", imagen: null } });
+    expect(res.body.data).toEqual({ nombre: "Los Zurdos", color: COLOR, fotoUrl: null, creador: { nombre: "ana", imagen: null }, plaza: null });
   });
 
   it("una invitación ya usada o inventada responde 404", async () => {

@@ -4,12 +4,16 @@ import { z } from "zod";
 const nombre = z.string().trim().min(2).max(30);
 const color = z.enum(EQUIPOS.COLORES);
 
-export const crearEquipoSchema = z.object({
-  nombre,
-  color,
-  /** Nombre de usuario del compañero; sin él, se une después por QR */
-  companero: z.string().trim().min(1).max(40).optional(),
-});
+export const crearEquipoSchema = z
+  .object({
+    nombre,
+    color,
+    /** Nombre de usuario del compañero; sin él, se une después por QR */
+    companero: z.string().trim().min(1).max(40).optional(),
+    /** Nombre de un compañero que aún no tiene cuenta: el equipo juega ya, y él ocupa su plaza cuando se registre */
+    companeroSinCuenta: z.string().trim().min(2).max(30).optional(),
+  })
+  .refine((v) => !(v.companero && v.companeroSinCuenta), { message: "Indica un compañero con cuenta o uno sin cuenta, no los dos" });
 export type CrearEquipoBody = z.infer<typeof crearEquipoSchema>;
 
 export const editarEquipoSchema = z

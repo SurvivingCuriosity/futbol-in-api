@@ -38,7 +38,7 @@ const EquipoSchema = new Schema(
      * pareja aunque se creen a la vez.
      */
     parKey: { type: String },
-    /** Código del QR para unirse; solo existe mientras está pendiente */
+    /** Código del QR para unirse; existe mientras está pendiente o mientras el compañero no tiene cuenta */
     tokenUnion: { type: String },
   },
   { timestamps: true }

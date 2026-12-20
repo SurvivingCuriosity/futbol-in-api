@@ -2,6 +2,8 @@
 export const EQUIPOS = {
   /** Equipos activos o pendientes que puede tener a la vez un jugador */
   MAX_POR_JUGADOR: 20,
+  /** Equipos a la vez con un compañero sin cuenta: sin tope, cualquiera llenaría un torneo de parejas inventadas */
+  MAX_SIN_CUENTA: 1,
   /** Paleta fija: todos se leen bien sobre fondo claro y oscuro en el cuadro */
   COLORES: [
     "#E5484D",

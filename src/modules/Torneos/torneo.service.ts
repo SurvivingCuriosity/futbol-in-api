@@ -950,9 +950,18 @@ const exigirInscripcion = async (t: TorneoDoc, cat: Categoria) => {
 
 /** Nadie juega el mismo torneo en dos parejas */
 const exigirLibres = async (t: TorneoDoc, userIds: unknown[]) => {
-  if (userIds.length && (await ParejaTorneoModel.exists({ torneoId: t._id, "jugadores.userId": { $in: userIds } }))) {
-    throw apiError(409, "Uno de los dos ya está inscrito en este torneo", "JUGADOR_YA_INSCRITO");
-  }
+  // Las plazas sin cuenta no tienen a quién repetir (y un `undefined` en el $in casaría con todas ellas)
+  const ids = userIds.filter(Boolean);
+  if (!ids.length) return;
+  const parejas = await ParejaTorneoModel.find({ torneoId: t._id, "jugadores.userId": { $in: ids } }, { jugadores: 1 }).lean();
+  // Se dice quién: quien apunta a un equipo no tiene por qué saber dónde más juega su compañero
+  const quienes = [...new Set(parejas.flatMap((p) => p.jugadores).filter((j) => ids.some((i) => igual(i, j.userId))).map((j) => j.nombre))];
+  if (!quienes.length) return;
+  throw apiError(
+    409,
+    quienes.length > 1 ? `${quienes.join(" y ")} ya están inscritos en este torneo` : `${quienes[0]} ya está inscrito en este torneo`,
+    "JUGADOR_YA_INSCRITO"
+  );
 };
 
 /** Inscribe un equipo en la categoría con una copia de su nombre, color, foto y jugadores */
@@ -1583,6 +1592,26 @@ const reclamarPlaza = async (user: UserDoc, id: string, codigo: string) => {
   return detalleDTO(torneo, user);
 };
 
+/**
+ * El compañero sin cuenta de un equipo ya tiene cuenta: ocupa su plaza en los torneos del equipo, jugados o por jugar,
+ * para que cuenten en su historial. Donde ya juega con otra pareja, la plaza se queda como estaba.
+ */
+const cuentaEnEquipo = async (equipoId: unknown, user: UserDoc) => {
+  const yaJuega = await ParejaTorneoModel.distinct("torneoId", { "jugadores.userId": user._id });
+  const parejas = await ParejaTorneoModel.find({ equipoId, torneoId: { $nin: yaJuega } }, { torneoId: 1 }).lean();
+  for (const { _id, torneoId } of parejas) {
+    await conBloqueo(String(torneoId), async (t) => {
+      const pareja = await ParejaTorneoModel.findById(_id);
+      const n = pareja?.jugadores.findIndex((j) => !j.userId) ?? -1;
+      if (!pareja || n < 0 || (await ParejaTorneoModel.exists({ torneoId: t._id, "jugadores.userId": user._id }))) return;
+      const antes = { nombre: pareja.jugadores[n].nombre };
+      pareja.jugadores[n] = { userId: user._id, nombre: user.name! } as never;
+      await pareja.save();
+      await registrar(t, user, "plaza_reclamada", { parejaId: pareja._id, antes, despues: { userId: String(user._id), nombre: user.name } });
+    }).catch((err) => console.error("Error al enlazar la cuenta en un torneo del equipo:", err));
+  }
+};
+
 const historial = async (user: UserDoc, id: string) => {
   const torneo = await TorneoModel.findById(id);
   if (!torneo) throw noEncontrado();
@@ -1613,6 +1642,7 @@ const historial = async (user: UserDoc, id: string) => {
 };
 
 export const TorneoService = {
+  cuentaEnEquipo,
   codigoPlaza,
   asignarPlaza,
   liberarPlaza,

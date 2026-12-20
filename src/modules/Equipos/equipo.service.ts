@@ -1,5 +1,6 @@
 import { falloAlmacenamiento } from "@/utils/almacenamiento";
 import { TorneoNotifier } from "@/modules/Notificaciones/torneo.notifier";
+import { TorneoService } from "@/modules/Torneos/torneo.service";
 import { EQUIPOS } from "@/config/torneos";
 import { bucket, getAvatarUrl } from "@/infra/gcp_storage.service";
 import { BloqueoService } from "@/modules/Moderacion/bloqueo.service";
@@ -11,6 +12,10 @@ import { EquipoDoc, EquipoModel, EstadoEquipo } from "./equipo.model";
 import { CrearEquipoBody, EditarEquipoBody } from "./equipo.schemas";
 
 const VIVOS = [EstadoEquipo.PENDIENTE, EstadoEquipo.ACTIVO];
+/** Equipo que ya juega con un compañero que aún no tiene cuenta */
+const SIN_CUENTA = { estado: EstadoEquipo.ACTIVO, tokenUnion: { $type: "string" } };
+/** Equipos a los que se puede entrar con su código: los que esperan compañero y los que lo tienen sin cuenta */
+const conCodigo = (token: string) => ({ tokenUnion: token, estado: { $in: VIVOS } });
 const EXTENSION: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -51,8 +56,8 @@ const toDTO = async (equipo: EquipoDoc, viewerId: unknown) => {
     /** El compañero invitado todavía tiene que aceptar o rechazar */
     pendienteDeMi:
       pendiente && !soyCreador && String(equipo.jugadores[1]?.userId) === String(viewerId),
-    // El código de unión solo lo necesita quien enseña el QR
-    ...(pendiente && soyCreador && { tokenUnion: equipo.tokenUnion }),
+    // El código de unión solo lo necesita quien enseña el QR: mientras falta el compañero o mientras no tiene cuenta
+    ...(soyCreador && equipo.tokenUnion && { tokenUnion: equipo.tokenUnion }),
   };
 };
 
@@ -147,13 +152,18 @@ const invitar = async (user: UserDoc, id: string, companero: string) => {
   }
 };
 
-const crear = async (user: UserDoc, { nombre, color, companero }: CrearEquipoBody) => {
+const crear = async (user: UserDoc, { nombre, color, companero, companeroSinCuenta }: CrearEquipoBody) => {
   if ((await EquipoModel.countDocuments(mio(user._id))) >= EQUIPOS.MAX_POR_JUGADOR) {
     throw apiError(409, "Has llegado al máximo de equipos", "EQUIPO_LIMITE");
   }
+  if (companeroSinCuenta && (await EquipoModel.countDocuments({ ...mio(user._id), ...SIN_CUENTA })) >= EQUIPOS.MAX_SIN_CUENTA) {
+    throw apiError(409, "Ya tienes un equipo con un compañero sin cuenta. Cuando se una con su cuenta podrás crear otro.", "EQUIPO_SIN_CUENTA_LIMITE");
+  }
 
-  const jugadores = [{ userId: user._id, nombre: user.name! }];
+  const jugadores: { userId?: unknown; nombre: string }[] = [{ userId: user._id, nombre: user.name! }];
   if (companero) jugadores.push(await companeroDe(user, companero));
+  // Sin cuenta no hay a quién esperar: el equipo juega desde ya y conserva el código para que él ocupe su plaza
+  if (companeroSinCuenta) jugadores.push({ nombre: companeroSinCuenta });
 
   try {
     const equipo = await EquipoModel.create({
@@ -161,7 +171,8 @@ const crear = async (user: UserDoc, { nombre, color, companero }: CrearEquipoBod
       color,
       jugadores,
       tokenUnion: randomBytes(16).toString("base64url"),
-      ...(jugadores[1] && { parKey: parKey(user._id, jugadores[1].userId) }),
+      ...(companeroSinCuenta && { estado: EstadoEquipo.ACTIVO }),
+      ...(jugadores[1]?.userId ? { parKey: parKey(user._id, jugadores[1].userId) } : {}),
     });
     await TorneoNotifier.equipoInvitacion(equipo, user.name!);
     return toDTO(equipo, user._id);
@@ -205,7 +216,7 @@ const rechazar = async (user: UserDoc, id: string) => {
 
 /** Lo justo para que quien abre el enlace o el QR sepa a qué equipo se une */
 const invitacion = async (token: string) => {
-  const equipo = await EquipoModel.findOne({ tokenUnion: token, estado: EstadoEquipo.PENDIENTE });
+  const equipo = await EquipoModel.findOne(conCodigo(token));
   if (!equipo) throw noEncontrado();
   const creador = await UserModel.findById(equipo.jugadores[0].userId, { name: 1, imagen: 1 }).lean();
   return {
@@ -213,28 +224,28 @@ const invitacion = async (token: string) => {
     color: equipo.color,
     fotoUrl: await getAvatarUrl(equipo.foto),
     creador: { nombre: creador?.name ?? equipo.jugadores[0].nombre, imagen: await getAvatarUrl(creador?.imagen) },
+    /** Nombre con el que el creador apuntó a su compañero sin cuenta: quien se une ocupa esa plaza */
+    plaza: equipo.estado === EstadoEquipo.ACTIVO ? (equipo.jugadores[1]?.nombre ?? null) : null,
   };
 };
 
 const unirse = async (user: UserDoc, token: string) => {
-  const pendiente = await EquipoModel.findOne({
-    tokenUnion: token,
-    estado: EstadoEquipo.PENDIENTE,
-  });
+  const pendiente = await EquipoModel.findOne(conCodigo(token));
   if (!pendiente) throw noEncontrado();
 
   const [creador, invitado] = pendiente.jugadores;
   if (String(creador.userId) === String(user._id)) {
     throw apiError(400, "Este es tu propio equipo", "EQUIPO_CONTIGO_MISMO");
   }
-  if (invitado && String(invitado.userId) !== String(user._id)) {
+  // Una plaza sin cuenta es de quien traiga el código; una invitación a una cuenta, solo de esa cuenta
+  if (invitado?.userId && String(invitado.userId) !== String(user._id)) {
     throw apiError(409, "Este equipo ya ha invitado a otra persona", "EQUIPO_CON_INVITADO");
   }
 
   try {
     // Condicional sobre el código: si dos personas escanean a la vez, solo entra una
     const equipo = await EquipoModel.findOneAndUpdate(
-      { _id: pendiente._id, estado: EstadoEquipo.PENDIENTE, tokenUnion: token },
+      { _id: pendiente._id, estado: pendiente.estado, tokenUnion: token },
       {
         $set: {
           estado: EstadoEquipo.ACTIVO,
@@ -246,6 +257,8 @@ const unirse = async (user: UserDoc, token: string) => {
       { new: true }
     );
     if (!equipo) throw noEncontrado();
+    // Los torneos que el equipo jugó o juega con su plaza sin cuenta pasan a ser también suyos
+    if (pendiente.estado === EstadoEquipo.ACTIVO) await TorneoService.cuentaEnEquipo(equipo._id, user);
     return toDTO(equipo, user._id);
   } catch (err) {
     if (esDuplicado(err)) throw duplicado();
@@ -299,7 +312,7 @@ const disolver = async (user: UserDoc, id: string) => {
 
   const equipo = await EquipoModel.findOneAndUpdate(
     { _id: id, estado: EstadoEquipo.ACTIVO, "jugadores.userId": user._id },
-    { $set: { estado: EstadoEquipo.DISUELTO }, $unset: { parKey: 1 } }
+    { $set: { estado: EstadoEquipo.DISUELTO }, $unset: { parKey: 1, tokenUnion: 1 } }
   );
   if (!equipo) throw noEncontrado();
   return { id };
